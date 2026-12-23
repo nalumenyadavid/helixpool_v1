@@ -1,0 +1,320 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'nalumenyad@gmail.com';
+    }
+
+    function isStaff() {
+      return isBootstrappedAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/staffMembers/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprints ---
+    function isValidStaffMember(data) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'addedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
+        data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100 &&
+        isValidId(data.addedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidQuoteRequest(data) {
+      return data.keys().hasAll([
+          'quoteRef', 'institution', 'contactName', 'whatsappNumber', 'email',
+          'deliveryCity', 'inputMode', 'requestText', 'fileName', 'fileMime',
+          'fileSizeBytes', 'fileBase64', 'neededByDate', 'flexibleCheapest',
+          'grantFundedDeadline', 'poContact', 'status', 'createdAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'quoteRef', 'institution', 'contactName', 'whatsappNumber', 'email',
+          'deliveryCity', 'inputMode', 'requestText', 'fileName', 'fileMime',
+          'fileSizeBytes', 'fileBase64', 'neededByDate', 'flexibleCheapest',
+          'grantFundedDeadline', 'poContact', 'status', 'createdAtIso',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.quoteRef) &&
+        data.institution is string && data.institution.size() >= 2 && data.institution.size() <= 140 &&
+        data.contactName is string && data.contactName.size() >= 2 && data.contactName.size() <= 100 &&
+        data.whatsappNumber is string && data.whatsappNumber.size() >= 6 && data.whatsappNumber.size() <= 32 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.deliveryCity is string && data.deliveryCity.size() >= 2 && data.deliveryCity.size() <= 80 &&
+        data.inputMode in ['cart', 'file', 'description'] &&
+        data.requestText is string && data.requestText.size() <= 12000 &&
+        data.fileName is string && data.fileName.size() <= 180 &&
+        data.fileMime is string && data.fileMime.size() <= 120 &&
+        data.fileSizeBytes is int && data.fileSizeBytes >= 0 && data.fileSizeBytes <= 300000 &&
+        data.fileBase64 is string && data.fileBase64.size() <= 380000 &&
+        data.neededByDate is string && data.neededByDate.size() <= 32 &&
+        data.flexibleCheapest is bool &&
+        data.grantFundedDeadline is bool &&
+        data.poContact is string && data.poContact.size() <= 160 &&
+        data.status in ['New', 'Quoted', 'Converted', 'Archived'] &&
+        data.createdAtIso is string && data.createdAtIso.size() >= 10 && data.createdAtIso.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStage(stage) {
+      return stage in [
+        'Quote sent',
+        'Order confirmed',
+        'Placed with vendor',
+        'Shipped from vendor',
+        'In transit',
+        'Landed',
+        'In clearance',
+        'Released',
+        'Out for delivery',
+        'Delivered'
+      ];
+    }
+
+    function isValidClearanceDetails(details) {
+      return details is map &&
+        details.keys().hasAll(['port', 'customsEntryRef', 'documentsFiledCsv', 'daysElapsed', 'pendingAction']) &&
+        details.keys().hasOnly(['port', 'customsEntryRef', 'documentsFiledCsv', 'daysElapsed', 'pendingAction']) &&
+        details.port is string && details.port.size() >= 2 && details.port.size() <= 120 &&
+        details.customsEntryRef is string && details.customsEntryRef.size() <= 64 &&
+        details.documentsFiledCsv is string && details.documentsFiledCsv.size() <= 400 &&
+        details.daysElapsed is int && details.daysElapsed >= 0 && details.daysElapsed <= 365 &&
+        details.pendingAction is string && details.pendingAction.size() <= 240;
+    }
+
+    function isValidPublicOrderTracking(data) {
+      return data.keys().hasAll([
+          'orderRef', 'institution', 'deliveryCity', 'vendor', 'itemsSummary',
+          'stage', 'carrier', 'trackingNumber', 'estimatedDelivery',
+          'clearanceDetails', 'documentsJson', 'stageHistoryJson',
+          'lastNotificationSummary', 'landedTotalUsd', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderRef', 'institution', 'deliveryCity', 'vendor', 'itemsSummary',
+          'stage', 'carrier', 'trackingNumber', 'estimatedDelivery',
+          'clearanceDetails', 'documentsJson', 'stageHistoryJson',
+          'lastNotificationSummary', 'landedTotalUsd', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orderRef) &&
+        data.institution is string && data.institution.size() >= 2 && data.institution.size() <= 140 &&
+        data.deliveryCity is string && data.deliveryCity.size() >= 2 && data.deliveryCity.size() <= 80 &&
+        data.vendor is string && data.vendor.size() >= 2 && data.vendor.size() <= 100 &&
+        data.itemsSummary is string && data.itemsSummary.size() >= 2 && data.itemsSummary.size() <= 300 &&
+        isValidStage(data.stage) &&
+        data.carrier in ['DHL', 'FEDEX', 'CONSOLIDATED'] &&
+        data.trackingNumber is string && data.trackingNumber.size() <= 48 &&
+        data.estimatedDelivery is string && data.estimatedDelivery.size() <= 40 &&
+        isValidClearanceDetails(data.clearanceDetails) &&
+        data.documentsJson is string && data.documentsJson.size() <= 12000 &&
+        data.stageHistoryJson is string && data.stageHistoryJson.size() <= 12000 &&
+        data.lastNotificationSummary is string && data.lastNotificationSummary.size() <= 240 &&
+        data.landedTotalUsd is number && data.landedTotalUsd >= 0 && data.landedTotalUsd <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBrokerageOrder(data) {
+      return data.keys().hasAll([
+          'orderRef', 'quoteRef', 'institution', 'customerName', 'customerWhatsapp',
+          'customerEmail', 'poContact', 'deliveryCity', 'vendor', 'itemsJson',
+          'vendorCostUsd', 'freightEstimateUsd', 'clearanceFeeUsd', 'markupPct',
+          'landedTotalUsd', 'stage', 'carrier', 'trackingNumber', 'estimatedDelivery',
+          'paymentStatus', 'grantFundedDeadline', 'clearanceDetails', 'documentsJson',
+          'stageHistoryJson', 'notificationLogJson', 'consolidationGroupKey',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderRef', 'quoteRef', 'institution', 'customerName', 'customerWhatsapp',
+          'customerEmail', 'poContact', 'deliveryCity', 'vendor', 'itemsJson',
+          'vendorCostUsd', 'freightEstimateUsd', 'clearanceFeeUsd', 'markupPct',
+          'landedTotalUsd', 'stage', 'carrier', 'trackingNumber', 'estimatedDelivery',
+          'paymentStatus', 'grantFundedDeadline', 'clearanceDetails', 'documentsJson',
+          'stageHistoryJson', 'notificationLogJson', 'consolidationGroupKey',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orderRef) &&
+        data.quoteRef is string && data.quoteRef.size() <= 40 &&
+        data.institution is string && data.institution.size() >= 2 && data.institution.size() <= 140 &&
+        data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 100 &&
+        data.customerWhatsapp is string && data.customerWhatsapp.size() >= 6 && data.customerWhatsapp.size() <= 32 &&
+        data.customerEmail is string && data.customerEmail.size() <= 160 &&
+        data.poContact is string && data.poContact.size() <= 160 &&
+        data.deliveryCity is string && data.deliveryCity.size() >= 2 && data.deliveryCity.size() <= 80 &&
+        data.vendor is string && data.vendor.size() >= 2 && data.vendor.size() <= 100 &&
+        data.itemsJson is string && data.itemsJson.size() >= 2 && data.itemsJson.size() <= 16000 &&
+        data.vendorCostUsd is number && data.vendorCostUsd >= 0 && data.vendorCostUsd <= 500000 &&
+        data.freightEstimateUsd is number && data.freightEstimateUsd >= 0 && data.freightEstimateUsd <= 100000 &&
+        data.clearanceFeeUsd is number && data.clearanceFeeUsd >= 0 && data.clearanceFeeUsd <= 50000 &&
+        data.markupPct is number && data.markupPct >= 0 && data.markupPct <= 200 &&
+        data.landedTotalUsd is number && data.landedTotalUsd >= 0 && data.landedTotalUsd <= 1000000 &&
+        isValidStage(data.stage) &&
+        data.carrier in ['DHL', 'FEDEX', 'CONSOLIDATED'] &&
+        data.trackingNumber is string && data.trackingNumber.size() <= 48 &&
+        data.estimatedDelivery is string && data.estimatedDelivery.size() <= 40 &&
+        data.paymentStatus in ['Pending PO / Prepayment', 'PO Confirmed', 'Paid'] &&
+        data.grantFundedDeadline is bool &&
+        isValidClearanceDetails(data.clearanceDetails) &&
+        data.documentsJson is string && data.documentsJson.size() <= 12000 &&
+        data.stageHistoryJson is string && data.stageHistoryJson.size() <= 12000 &&
+        data.notificationLogJson is string && data.notificationLogJson.size() <= 16000 &&
+        data.consolidationGroupKey is string && data.consolidationGroupKey.size() >= 2 && data.consolidationGroupKey.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerAccount(data) {
+      return data.keys().hasAll([
+          'institution', 'primaryContact', 'whatsappNumber', 'email',
+          'poContact', 'deliveryCity', 'typicalReorderIntervalDays',
+          'paymentNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'institution', 'primaryContact', 'whatsappNumber', 'email',
+          'poContact', 'deliveryCity', 'typicalReorderIntervalDays',
+          'paymentNotes', 'createdAt', 'updatedAt'
+        ]) &&
+        data.institution is string && data.institution.size() >= 2 && data.institution.size() <= 140 &&
+        data.primaryContact is string && data.primaryContact.size() >= 2 && data.primaryContact.size() <= 100 &&
+        data.whatsappNumber is string && data.whatsappNumber.size() >= 6 && data.whatsappNumber.size() <= 32 &&
+        data.email is string && data.email.size() <= 160 &&
+        data.poContact is string && data.poContact.size() <= 160 &&
+        data.deliveryCity is string && data.deliveryCity.size() >= 2 && data.deliveryCity.size() <= 80 &&
+        data.typicalReorderIntervalDays is int && data.typicalReorderIntervalDays >= 1 && data.typicalReorderIntervalDays <= 730 &&
+        data.paymentNotes is string && data.paymentNotes.size() <= 400 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /test/{docId} {
+      allow get: if docId == 'connection';
+    }
+
+    match /staffMembers/{staffId} {
+      allow get: if isSignedIn() && isValidId(staffId) && (request.auth.uid == staffId || isStaff());
+      allow list: if isSignedIn() && isStaff();
+      allow create: if isSignedIn() && isVerifiedUser() && isValidId(staffId) && isValidStaffMember(incoming()) && isBootstrappedAdmin() && incoming().createdAt == request.time;
+      allow update: if isSignedIn() && isVerifiedUser() && isValidId(staffId) && isValidStaffMember(incoming()) && isBootstrappedAdmin() && incoming().createdAt == existing().createdAt;
+      allow delete: if isSignedIn() && isVerifiedUser() && isValidId(staffId) && isBootstrappedAdmin();
+    }
+
+    match /quoteRequests/{quoteId} {
+      allow get: if isSignedIn() && isValidId(quoteId) && isStaff();
+      allow list: if isSignedIn() && isStaff();
+      allow create: if isValidId(quoteId) &&
+        isValidQuoteRequest(incoming()) &&
+        incoming().quoteRef == quoteId &&
+        incoming().status == 'New' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isVerifiedUser() && isValidId(quoteId) &&
+        isStaff() &&
+        isValidQuoteRequest(incoming()) &&
+        incoming().quoteRef == existing().quoteRef &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isSignedIn() && isVerifiedUser() && isValidId(quoteId) && isStaff();
+    }
+
+    match /orderTracking/{orderRef} {
+      allow get: if isValidId(orderRef) && (resource == null || resource.data.orderRef == orderRef);
+      allow list: if isSignedIn() && isStaff();
+      allow create: if isSignedIn() && isVerifiedUser() && isValidId(orderRef) &&
+        isStaff() &&
+        isValidPublicOrderTracking(incoming()) &&
+        incoming().orderRef == orderRef &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/brokerageOrders/$(orderRef));
+      allow update: if isSignedIn() && isVerifiedUser() && isValidId(orderRef) &&
+        isStaff() &&
+        isValidPublicOrderTracking(incoming()) &&
+        incoming().orderRef == existing().orderRef &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isVerifiedUser() && isValidId(orderRef) && isStaff();
+    }
+
+    match /brokerageOrders/{orderRef} {
+      allow get: if isSignedIn() && isValidId(orderRef) && (
+        isStaff() ||
+        (
+          isVerifiedUser() &&
+          resource != null &&
+          existing().customerEmail != '' &&
+          existing().customerEmail == request.auth.token.email
+        )
+      );
+      allow list: if isSignedIn() && (
+        isStaff() ||
+        (
+          isVerifiedUser() &&
+          resource.data.customerEmail != '' &&
+          resource.data.customerEmail == request.auth.token.email
+        )
+      );
+      allow create: if isSignedIn() && isVerifiedUser() && isValidId(orderRef) &&
+        isStaff() &&
+        isValidBrokerageOrder(incoming()) &&
+        incoming().orderRef == orderRef &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        existsAfter(/databases/$(database)/documents/orderTracking/$(orderRef));
+      allow update: if isSignedIn() && isVerifiedUser() && isValidId(orderRef) &&
+        isStaff() &&
+        isValidBrokerageOrder(incoming()) &&
+        incoming().orderRef == existing().orderRef &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isVerifiedUser() && isValidId(orderRef) && isStaff();
+    }
+
+    match /customers/{customerId} {
+      allow get: if isSignedIn() && isValidId(customerId) && isStaff();
+      allow list: if isSignedIn() && isStaff();
+      allow create: if isSignedIn() && isVerifiedUser() && isValidId(customerId) &&
+        isStaff() &&
+        isValidCustomerAccount(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isSignedIn() && isVerifiedUser() && isValidId(customerId) &&
+        isStaff() &&
+        isValidCustomerAccount(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isSignedIn() && isVerifiedUser() && isValidId(customerId) && isStaff();
+    }
+  }
+}

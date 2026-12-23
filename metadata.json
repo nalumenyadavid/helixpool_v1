@@ -1,0 +1,6 @@
+{
+  "name": "HelixPool",
+  "description": "Fulfilment, exception management, customs tracking, cold-chain audit, and 5-year document locker for East African consolidated laboratory reagent batches.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

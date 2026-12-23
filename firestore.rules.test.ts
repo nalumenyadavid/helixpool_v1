@@ -1,0 +1,96 @@
+/**
+ * Security Rules Verification Suite (Dirty Dozen Adversarial Payloads)
+ * Reference specification matching security_spec.md and firestore.rules.
+ */
+export const dirtyDozenPayloads = [
+  {
+    name: 'Unauthenticated Pool Creation',
+    path: '/pools/pool_test_1',
+    auth: null,
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Unverified Email Admin Spoof',
+    path: '/users/spoof_uid',
+    auth: { uid: 'spoof_uid', token: { email: 'nalumenyad@gmail.com', email_verified: false } },
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Self-Assigned Admin Escalation',
+    path: '/users/res_uid',
+    auth: { uid: 'res_uid', token: { email: 'researcher@mak.ac.ug', email_verified: true } },
+    operation: 'create',
+    payload: { role: 'Admin' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Role Self-Promotion on Update',
+    path: '/teamDirectory/res_uid',
+    auth: { uid: 'res_uid', token: { email: 'researcher@mak.ac.ug', email_verified: true } },
+    operation: 'update',
+    payload: { role: 'Logistics Coordinator' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Shadow Ghost Field Injection',
+    path: '/orders/ord_shadow',
+    auth: { uid: 'res_uid', token: { email: 'researcher@mak.ac.ug', email_verified: true } },
+    operation: 'create',
+    payload: { isCustomsBypassed: true },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'ID Poisoning with Special Characters',
+    path: '/pools/' + 'x'.repeat(160),
+    auth: { uid: 'admin_uid', token: { email: 'nalumenyad@gmail.com', email_verified: true } },
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Orphaned Order Without Sibling Manifest',
+    path: '/orders/ord_orphan',
+    auth: { uid: 'res_uid', token: { email: 'researcher@mak.ac.ug', email_verified: true } },
+    operation: 'create',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Cross-Owner Encrypted Sequence Read',
+    path: '/orders/ord_other_researcher',
+    auth: { uid: 'res_uid', token: { email: 'researcher@mak.ac.ug', email_verified: true } },
+    operation: 'get',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Blanket Order List Scraping',
+    path: '/orders',
+    auth: { uid: 'res_uid', token: { email: 'researcher@mak.ac.ug', email_verified: true } },
+    operation: 'list',
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Client Timestamp Forgery',
+    path: '/pools/pool_forged_time',
+    auth: { uid: 'admin_uid', token: { email: 'nalumenyad@gmail.com', email_verified: true } },
+    operation: 'create',
+    payload: { createdAt: '2020-01-01T00:00:00Z' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Value Poisoning on Pool Update',
+    path: '/pools/pool_1',
+    auth: { uid: 'coord_uid', token: { email: 'coord@uvri.go.ug', email_verified: true } },
+    operation: 'update',
+    payload: { bookedSlots: 'unlimited' },
+    expected: 'PERMISSION_DENIED',
+  },
+  {
+    name: 'Terminal Pool Reopen Tampering',
+    path: '/pools/pool_completed',
+    auth: { uid: 'coord_uid', token: { email: 'coord@uvri.go.ug', email_verified: true } },
+    operation: 'update',
+    payload: { status: 'Open for Slots' },
+    expected: 'PERMISSION_DENIED',
+  },
+];
