@@ -1,6 +1,6 @@
 {
   "name": "HelixPool",
-  "description": "Fulfilment, exception management, customs tracking, cold-chain audit, and 5-year document locker for East African consolidated laboratory reagent batches.",
+  "description": "A marketplace of routine lab reagents and chemicals. Ugandan labs pick items and compare quotes from authorised distributors. Weekly shared imports for items nobody has locally.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }
