@@ -1,0 +1,31 @@
+name: Install HelixPool 4.2
+on:
+  push:
+    branches: [main]
+    paths: ['helixpool_4.2*.zip', '.github/workflows/install.yml']
+permissions:
+  contents: write
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    env:
+      TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          set -eu
+          git clone -q "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY" app
+          cd app
+          zip=$(ls helixpool_4.2*.zip 2>/dev/null | head -n 1)
+          if [ -z "$zip" ]; then echo "Waiting for the zip."; exit 0; fi
+          echo "c0b9bf332ca4e825f558efcb6d3e1a17d009f2555e927828fb735b21e3fbf892  $zip" | sha256sum -c -
+          unzip -q "$zip" -d ../new
+          # Keep the old version in its own branch
+          git push -q origin 08ce273:refs/heads/old-version || echo "Branch not made; the history still has it."
+          # Replace the old files
+          git ls-files -z | grep -zvE '^(public/|[.]github/|firebase-applet-config[.]json$)' | xargs -0 rm -f --
+          cp -a ../new/. .
+          git add -A
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -q -m "Install HelixPool 4.2"
+          git push -q origin main
