@@ -1,21 +1,36 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { db } from '../db/index.ts';
-import { merchantUsers } from '../db/schema.ts';
+import { appSecrets, merchantUsers } from '../db/schema.ts';
 
-// Keep JWT signing key in server env or ephemeral CSPRNG memory fallback (never hardcoded)
-const EPHEMERAL_JWT_SECRET = crypto.randomBytes(32).toString('hex');
-const JWT_TTL_SECONDS = 24 * 60 * 60; // 24 hours
+export const SESSION_DAYS = 14;
+const JWT_TTL_SECONDS = SESSION_DAYS * 24 * 60 * 60;
+
+let signingSecret = '';
+
+/** JWT_SECRET if set, otherwise one made once and kept in the database so restarts sign nobody out. */
+export async function loadSigningSecret(): Promise<void> {
+  const fromEnv = (process.env.JWT_SECRET || '').trim();
+  if (fromEnv.length >= 32) {
+    signingSecret = fromEnv;
+    return;
+  }
+  await db.insert(appSecrets).values({ name: 'jwt', value: crypto.randomBytes(32).toString('hex') }).onConflictDoNothing();
+  const [row] = await db.select().from(appSecrets).where(eq(appSecrets.name, 'jwt'));
+  signingSecret = row.value;
+}
 
 function getJwtSecret(): string {
-  const fromEnv = (process.env.JWT_SECRET || '').trim();
-  return fromEnv.length >= 16 ? fromEnv : EPHEMERAL_JWT_SECRET;
+  if (!signingSecret) throw new Error('The signing secret has not been loaded.');
+  return signingSecret;
 }
+
+/** Signs the text in a private link, so links need no table and cannot be made up. */
+export const signText = (value: string) => crypto.createHmac('sha256', getJwtSecret()).update(`link:${value}`).digest('base64url').slice(0, 32);
 
 export interface JwtClaims {
   sub: number;
-  email: string;
-  role: string;
+  ver: number;
   iat: number;
   exp: number;
 }
@@ -28,6 +43,11 @@ export interface PublicUserDto {
   institutionType: string;
   phone: string;
   role: string;
+  tin: string;
+  withholdingExempt: boolean;
+  deliveryCity: string;
+  maxFreightUsd: number | null;
+  contactVerified: boolean;
   createdAt: string;
 }
 
@@ -56,13 +76,12 @@ export function verifyPassword(password: string, salt: string, storedHashHex: st
   return crypto.timingSafeEqual(derived, stored);
 }
 
-export function signJwtToken(payload: { userId: number; email: string; role: string }): string {
+export function signJwtToken(user: { id: number; sessionVersion: number }): string {
   const nowSec = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
   const claims: JwtClaims = {
-    sub: payload.userId,
-    email: payload.email,
-    role: payload.role,
+    sub: user.id,
+    ver: user.sessionVersion,
     iat: nowSec,
     exp: nowSec + JWT_TTL_SECONDS,
   };
@@ -115,18 +134,19 @@ export function toPublicUser(row: typeof merchantUsers.$inferSelect): PublicUser
     institutionType: row.institutionType,
     phone: row.phone,
     role: row.role,
+    tin: row.tin,
+    withholdingExempt: row.withholdingExempt,
+    deliveryCity: row.deliveryCity,
+    maxFreightUsd: row.maxFreightUsd,
+    contactVerified: row.contactVerifiedAt !== null,
     createdAt: row.createdAt.toISOString(),
   };
 }
 
-// CustomUserDetailsService equivalent — loads identity from PostgreSQL
-export async function loadUserById(userId: number): Promise<PublicUserDto | null> {
-  const [row] = await db
-    .select()
-    .from(merchantUsers)
-    .where(eq(merchantUsers.id, userId))
-    .limit(1);
-  return row ? toPublicUser(row) : null;
+/** The signed-in user, or null when the account is gone or its password changed since. */
+export async function loadUserForClaims(claims: JwtClaims): Promise<PublicUserDto | null> {
+  const [row] = await db.select().from(merchantUsers).where(eq(merchantUsers.id, claims.sub)).limit(1);
+  return row && row.sessionVersion === claims.ver ? toPublicUser(row) : null;
 }
 
 export async function loadUserRecordByEmail(

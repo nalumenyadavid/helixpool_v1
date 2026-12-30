@@ -1,16 +1,3 @@
-import { and, desc, eq, gte, inArray } from 'drizzle-orm';
-import { db } from '../db/index.ts';
-import { batchParticipants, notificationLogs } from '../db/schema.ts';
-import { renderDigestMessage } from './templates.ts';
-
-export type NotificationChannel = 'whatsapp' | 'sms' | 'email' | 'digest';
-
-export interface NotificationSendResult {
-  channel: NotificationChannel;
-  deliveryStatus: 'sent' | 'queued_rate_limit' | 'batched_digest' | 'failed' | 'adapter_preview';
-  providerMessageId: string;
-}
-
 export interface NotificationProvider {
   channel: 'whatsapp' | 'sms' | 'email';
   isConfigured(): boolean;
@@ -22,7 +9,7 @@ class WhatsAppBusinessCloudProvider implements NotificationProvider {
 
   isConfigured(): boolean {
     return Boolean(
-      process.env['WHATSAPP_CLOUD_TOKEN'] && process.env['WHATSAPP_PHONE_NUMBER_ID']
+      process.env['WHATSAPP_CLOUD_TOKEN'] && process.env['WHATSAPP_PHONE_NUMBER_ID'] && process.env['WHATSAPP_TEMPLATE_NAME']
     );
   }
 
@@ -46,8 +33,15 @@ class WhatsAppBusinessCloudProvider implements NotificationProvider {
         body: JSON.stringify({
           messaging_product: 'whatsapp',
           to: toDigits,
-          type: 'text',
-          text: { body },
+          // WhatsApp only delivers free text within 24 hours of the person writing first, so updates
+          // need a template approved by Meta with one variable, for example:
+          // "Hello, an update on your HelixPool order: {{1}} Open HelixPool to see the details."
+          type: 'template',
+          template: {
+            name: process.env['WHATSAPP_TEMPLATE_NAME'],
+            language: { code: process.env['WHATSAPP_TEMPLATE_LANGUAGE'] || 'en' },
+            components: [{ type: 'body', parameters: [{ type: 'text', text: body.replace(/\s+/g, ' ').slice(0, 900) }] }],
+          },
         }),
         signal: AbortSignal.timeout(8000),
       }
@@ -103,17 +97,21 @@ class EmailFallbackProvider implements NotificationProvider {
   channel = 'email' as const;
 
   isConfigured(): boolean {
-    return Boolean(process.env['EMAIL_WEBHOOK_URL']);
+    return Boolean(process.env['EMAIL_WEBHOOK_URL'] || (process.env['RESEND_API_KEY'] && process.env['EMAIL_FROM']));
   }
 
   async send(recipient: string, body: string): Promise<{ ok: boolean; id: string }> {
+    if (process.env['RESEND_API_KEY'] && process.env['EMAIL_FROM']) {
+      const ok = (await sendMessage({ email: recipient, phone: '' }, { subject: 'HelixPool update', body })) === 'email';
+      return { ok, id: ok ? `email_${Date.now()}` : '' };
+    }
     const webhookUrl = process.env['EMAIL_WEBHOOK_URL'] || '';
     if (!webhookUrl || !recipient) return { ok: false, id: '' };
 
     const res = await fetch(webhookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ to: recipient, subject: 'HelixPool Shipment Update', text: body }),
+      body: JSON.stringify({ to: recipient, subject: 'HelixPool update', text: body }),
       signal: AbortSignal.timeout(8000),
     });
 
@@ -127,7 +125,7 @@ const PROVIDERS: NotificationProvider[] = [
   new EmailFallbackProvider(),
 ];
 
-async function deliverViaWaterfall(params: {
+export async function deliverViaWaterfall(params: {
   whatsapp: string;
   email: string;
   messageBody: string;
@@ -166,174 +164,50 @@ async function deliverViaWaterfall(params: {
   };
 }
 
-export async function dispatchParticipantNotification(params: {
-  batchId: number;
-  participantId: number;
-  exceptionId?: number | null;
-  eventKey: string;
-  messageBody: string;
-  bypassRateLimit?: boolean;
-}): Promise<NotificationSendResult> {
-  const [participant] = await db
-    .select()
-    .from(batchParticipants)
-    .where(eq(batchParticipants.id, params.participantId));
-
-  if (!participant) {
-    return {
-      channel: 'whatsapp',
-      deliveryStatus: 'failed',
-      providerMessageId: '',
-    };
-  }
-
-  // Rate limit: max 1 outbound message per participant per hour
-  if (!params.bypassRateLimit) {
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-    const recentSends = await db
-      .select({ id: notificationLogs.id })
-      .from(notificationLogs)
-      .where(
-        and(
-          eq(notificationLogs.participantId, participant.id),
-          gte(notificationLogs.createdAt, oneHourAgo),
-          inArray(notificationLogs.deliveryStatus, ['sent', 'adapter_preview', 'batched_digest'])
-        )
-      )
-      .limit(1);
-
-    if (recentSends.length > 0) {
-      await db.insert(notificationLogs).values({
-        batchId: params.batchId,
-        participantId: participant.id,
-        exceptionId: params.exceptionId ?? null,
-        eventKey: params.eventKey,
-        channel: 'whatsapp',
-        recipient: participant.whatsapp || participant.email,
-        messageBody: params.messageBody,
-        deliveryStatus: 'queued_rate_limit',
-        providerMessageId: '',
-        digestGroupId: '',
-      });
-
-      return {
-        channel: 'whatsapp',
-        deliveryStatus: 'queued_rate_limit',
-        providerMessageId: '',
-      };
+/** Send a sign-in code by email first, then SMS. Returns false when neither could be sent. */
+export async function deliverCode(user: { email: string; phone: string }, code: string, purpose: string): Promise<boolean> {
+  const message = `Your HelixPool code to ${purpose} is ${code}. It works for 30 minutes. Never share it: our team will not ask for it.`;
+  for (const provider of [new EmailFallbackProvider(), new AfricasTalkingSmsProvider()]) {
+    const recipient = provider.channel === 'email' ? user.email : user.phone;
+    if (!recipient || !provider.isConfigured()) continue;
+    try {
+      if ((await provider.send(recipient, message)).ok) return true;
+    } catch (err) {
+      console.error(`Could not send a code by ${provider.channel}:`, err instanceof Error ? err.message : err);
     }
   }
-
-  const delivered = await deliverViaWaterfall({
-    whatsapp: participant.whatsapp,
-    email: participant.email,
-    messageBody: params.messageBody,
-  });
-
-  await db.insert(notificationLogs).values({
-    batchId: params.batchId,
-    participantId: participant.id,
-    exceptionId: params.exceptionId ?? null,
-    eventKey: params.eventKey,
-    channel: delivered.channel,
-    recipient: delivered.recipient,
-    messageBody: params.messageBody,
-    deliveryStatus: delivered.deliveryStatus,
-    providerMessageId: delivered.providerMessageId,
-    digestGroupId: '',
-  });
-
-  return {
-    channel: delivered.channel,
-    deliveryStatus: delivered.deliveryStatus,
-    providerMessageId: delivered.providerMessageId,
-  };
+  return false;
 }
 
-export async function flushPendingNotificationDigests(): Promise<{
-  digestsSent: number;
-  notificationsBatched: number;
-}> {
-  const queued = await db
-    .select()
-    .from(notificationLogs)
-    .where(eq(notificationLogs.deliveryStatus, 'queued_rate_limit'))
-    .orderBy(desc(notificationLogs.createdAt));
+export const messagingReady = () => PROVIDERS.filter((p) => p.isConfigured()).map((p) => p.channel);
 
-  if (queued.length === 0) {
-    return { digestsSent: 0, notificationsBatched: 0 };
+/**
+ * Email to a named person, with a subject and a reply address. RESEND_API_KEY sends through resend.com;
+ * EMAIL_WEBHOOK_URL sends through your own service. Tries WhatsApp or SMS when there is no email.
+ */
+export async function sendMessage(to: { email: string; phone: string }, message: { subject: string; body: string; replyTo?: string }): Promise<string> {
+  const key = (process.env['RESEND_API_KEY'] || '').trim();
+  const from = (process.env['EMAIL_FROM'] || '').trim();
+  const hook = process.env['EMAIL_WEBHOOK_URL'] || '';
+  const subject = message.subject.replace(/[\r\n]+/g, ' ').slice(0, 200);
+  if (to.email && ((key && from) || hook)) {
+    try {
+      const res = key && from
+        ? await fetch('https://api.resend.com/emails', {
+          method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ from, to: [to.email], subject, text: message.body, ...(message.replyTo ? { reply_to: message.replyTo } : {}) }),
+        })
+        : await fetch(hook, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(10_000),
+          body: JSON.stringify({ to: to.email, subject, text: message.body, replyTo: message.replyTo ?? '' }),
+        });
+      if (res.ok) return 'email';
+      console.error('Email was refused:', res.status);
+    } catch (err) {
+      console.error('Email failed:', err instanceof Error ? err.message : err);
+    }
   }
-
-  const byParticipant = new Map<number, typeof queued>();
-  for (const row of queued) {
-    const list = byParticipant.get(row.participantId) || [];
-    list.push(row);
-    byParticipant.set(row.participantId, list);
-  }
-
-  let digestsSent = 0;
-  let notificationsBatched = 0;
-  const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000);
-
-  for (const [participantId, rows] of byParticipant.entries()) {
-    const recentSends = await db
-      .select({ id: notificationLogs.id })
-      .from(notificationLogs)
-      .where(
-        and(
-          eq(notificationLogs.participantId, participantId),
-          gte(notificationLogs.createdAt, oneHourAgo),
-          inArray(notificationLogs.deliveryStatus, ['sent', 'adapter_preview'])
-        )
-      )
-      .limit(1);
-
-    if (recentSends.length > 0) continue;
-
-    const [participant] = await db
-      .select()
-      .from(batchParticipants)
-      .where(eq(batchParticipants.id, participantId));
-    if (!participant) continue;
-
-    const digestBody = renderDigestMessage(
-      participant.name,
-      `Batch #${rows[0].batchId}`,
-      rows.map((r) => r.messageBody)
-    );
-
-    const delivered = await deliverViaWaterfall({
-      whatsapp: participant.whatsapp,
-      email: participant.email,
-      messageBody: digestBody,
-    });
-
-    const digestGroupId = `digest_${Date.now()}_${participantId}`;
-    await db.insert(notificationLogs).values({
-      batchId: rows[0].batchId,
-      participantId,
-      exceptionId: null,
-      eventKey: 'hourly_digest',
-      channel: 'digest',
-      recipient: delivered.recipient,
-      messageBody: digestBody,
-      deliveryStatus: delivered.deliveryStatus,
-      providerMessageId: delivered.providerMessageId,
-      digestGroupId,
-    });
-
-    const rowIds = rows.map((r) => r.id);
-    await db
-      .update(notificationLogs)
-      .set({
-        deliveryStatus: 'batched_digest',
-        digestGroupId,
-      })
-      .where(inArray(notificationLogs.id, rowIds));
-
-    digestsSent += 1;
-    notificationsBatched += rowIds.length;
-  }
-
-  return { digestsSent, notificationsBatched };
+  if (!to.phone) return '';
+  const sent = await deliverViaWaterfall({ whatsapp: to.phone, email: '', messageBody: `${message.subject}. ${message.body}` });
+  return sent.deliveryStatus === 'sent' ? sent.channel : '';
 }

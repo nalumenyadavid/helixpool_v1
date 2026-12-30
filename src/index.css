@@ -23,3 +23,10 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+/* Only the open pro-forma goes on paper. */
+@media print {
+  body:has(dialog.print-page[open]) * { visibility: hidden; }
+  dialog.print-page[open], dialog.print-page[open] * { visibility: visible; }
+  dialog.print-page[open] { position: absolute; inset: 0; margin: 0; width: 100%; max-width: none; max-height: none; overflow: visible; border: 0; }
+}
