@@ -393,6 +393,31 @@ test('a new link stops the old one, and a paused firm gets nothing new', async (
   assert.equal((await stranger.ok('POST', '/market/plan', { items: [need()] })).options.length, 1);
 });
 
+test('sequences reach the maker through a request and through the weekly pool, and nobody else', async () => {
+  const F = 'ATGTCACTGTATCGCCGTCTA';
+  const seq = { kind: 'primer', fields: { scale: '25 nmol', purity: 'Desalted', supplied: 'Dry' }, seqs: [{ name: 'KPC-F', seq: F }], hidden: true };
+  const before = inbox.length;
+  const { id } = await b.ok('POST', '/market/requests', { items: [need({ productName: 'Custom DNA primers', packSize: '', sku: '', seq })], country: 'Uganda', city: 'Mbarara', distributorIds: firmIds, reviewed: true, allowMore: true });
+  const kept = (await b.ok('GET', '/market/requests')).requests.find((r: any) => r.id === id);
+  assert.equal(kept.items[0].seq.seqs[0].seq, F);
+  assert.ok(!JSON.stringify(inbox.slice(before)).includes(F));
+  await a.refused(404, 'POST', `/market/requests/${id}/sequences`, { hidden: false });
+  await b.ok('POST', `/market/requests/${id}/sequences`, { hidden: false });
+  assert.ok(!JSON.stringify(await owner.ok('GET', '/admin/market')).includes(F));
+
+  const idt = (extra = {}) => line('Custom DNA primers', { supplierName: 'Integrated DNA Technologies', note: 'Call me first', seq: { ...seq, ...extra } });
+  assert.match(await b.refused(400, 'POST', '/weekly-pools/orders', { lines: [idt({ fields: {} })], deliveryCity: 'Mbarara' }), /still needs/);
+  await b.ok('POST', '/weekly-pools/orders', { lines: [idt({ seqs: Array.from({ length: 60 }, (_, n) => ({ name: `P${n}`, seq: F })) })], deliveryCity: 'Mbarara' });
+  const mine = (await b.ok('GET', '/weekly-pools/mine')).pools.find((p: any) => p.items.some((i: any) => i.note.includes(F)));
+  assert.ok(!JSON.stringify(await a.ok('GET', '/weekly-pools/mine')).includes(F));
+  assert.ok(!JSON.stringify(await stranger.ok('GET', '/weekly-pools')).includes(F));
+  await owner.ok('POST', `/admin/pooling/pools/${mine.id}/close`);
+  const { token } = await owner.ok('POST', `/admin/pooling/pools/${mine.id}/supplier-link`);
+  const { order } = await stranger.ok('POST', '/weekly-pools/supplier-link', { token });
+  assert.equal(order.lines[0].details.split(F).length - 1, 60);
+  assert.ok(!JSON.stringify(order).includes('Call me first'), 'the note for our team stays with us');
+});
+
 test('staff changes are logged without passwords or files', async () => {
   const { log } = await owner.ok('GET', '/admin/team');
   assert.ok(log.length > 10);

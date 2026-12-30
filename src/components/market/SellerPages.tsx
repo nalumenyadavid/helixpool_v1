@@ -8,6 +8,7 @@ import { count, day } from '../../lib/poolFormatting';
 import { marketApi } from '../../services/marketApi';
 import { cardClass, download, Field, inputClass, Notice, primaryClass, quietClass, secondaryClass, useAction } from '../ui';
 import { FileButton, FileField, FileList, PromiseForm, PromiseText, Record as SellerRecord, type FilePick } from './Parts';
+import { SequenceView } from '../SequenceForm';
 import { QuoteForm } from './QuoteForm';
 
 const check = 'size-6 shrink-0 accent-emerald-700';
@@ -87,7 +88,7 @@ function SellerOrder({ o, items, token, reload }: { o: OrderView; items: SellerV
   return (
     <article className={`${cardClass} space-y-3 text-sm border-emerald-700`}>
       <div className="flex flex-wrap justify-between gap-2"><h2 className="text-base font-semibold">Order {o.code}{o.poNumber && `, their number ${o.poNumber}`}</h2><p className="text-base font-bold tabular-nums">{money(t.total, o.quote.currency)}</p></div>
-      <ul>{mine.map((i) => <li key={i.id}>{i.quantity} × {o.quote.lines[i.id].differs ? o.quote.lines[i.id].offered : i.productName} at {money(o.quote.lines[i.id].price!, o.quote.currency)}</li>)}</ul>
+      <ul className="space-y-2">{mine.map((i) => <li key={i.id}>{i.quantity} × {o.quote.lines[i.id].differs ? o.quote.lines[i.id].offered : i.productName} at {money(o.quote.lines[i.id].price!, o.quote.currency)}{i.seq && <SequenceView d={i.seq} name={`${o.code}-${i.id}`} />}</li>)}</ul>
       <p className="font-semibold">{o.status === 'placed' ? 'New. Please accept it' : ORDER_LABELS[o.status]}{o.promisedOn && `, promised for ${day(o.promisedOn)}`}</p>
       {o.problem && o.status === 'delivered' && <Notice kind={o.problemSettled ? 'info' : 'warn'}>{CONDITION_LABELS[o.condition as Condition]}. The lab says: {o.problem}{o.claim && <><br />They ask you to {REMEDY_LABELS[o.claim.wants].toLowerCase()}.{!o.problemSettled && ` ${o.problemReply ? '' : `Answer by ${day(o.claim.answerBy)}. `}Put it right by ${day(o.claim.fixBy)}.`}{o.claim.late && ' It was reported after the last day in your promise.'}</>}{o.problemReply && <><br />You answered: {o.claim?.plan && `${REMEDY_LABELS[o.claim.plan]} by ${day(o.claim.planOn)}. `}{o.problemReply}</>}{o.problemSettled && <><br />{o.claim?.outcome ? OUTCOME_LABELS[o.claim.outcome] : 'Settled'}.</>}</Notice>}
       <FileList files={o.files} open={(id) => marketApi.seller.file(token, id)} />

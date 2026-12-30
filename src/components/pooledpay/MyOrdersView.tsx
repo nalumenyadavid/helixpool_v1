@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { splitDetails } from '../../lib/sequence';
+import { PoolDetails } from '../SequenceForm';
 import { Trash2 } from 'lucide-react';
 import type { PublicConfig } from '../../lib/business';
 import { closingTime, count, day, kg, timeLeft, usd } from '../../lib/poolFormatting';
@@ -111,6 +113,7 @@ function OrderCard({ pool, config, reload }: { pool: MemberPoolView; config: Pub
           <li key={item.id} className="py-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
             <div className="flex-1 max-sm:basis-full">
               <p className="font-medium">{item.productName}</p>
+              {splitDetails(item.note).details && <PoolDetails text={splitDetails(item.note).details} name={`item-${item.id}`} />}
               <p className="text-slate-600">{item.packageLabel}{item.needsReview && '. We are checking storage'}</p>
               {item.permitList.filter((p) => p.level === 'required').map((p) => (
                 <p key={p.id} className={p.record ? 'text-emerald-800' : 'text-amber-900'}>

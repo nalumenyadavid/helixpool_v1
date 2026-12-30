@@ -2,6 +2,7 @@
  * The quote service: one list from a lab goes to the distributors that can supply it, and comparable
  * quotes come back. Plain rules only, shared by the server, the screens and the demo.
  */
+import { noBases, seqGaps, summary, type SeqShown } from './sequence.ts';
 import { findSupplier, supplierKey } from './supplierMatching.ts';
 import { brandLive, ENOUGH_QUOTES, TARGET_HOURS, wonOrders, type Batch, type Claim, type ColdRecord, type Promised } from './trust.ts';
 import type { EndUse } from './ugandaPermits.ts';
@@ -27,6 +28,8 @@ export interface RequestItem {
   knownPriceUsd: number | null;
   /** Set when it was picked from the marketplace shelf. */
   catalogueId?: string;
+  /** Set when it is made to a sequence: what the maker must know, and the sequences. */
+  seq?: SeqShown;
 }
 export interface Contact { name: string; institution: string; email: string; phone: string }
 
@@ -114,7 +117,9 @@ export interface ShelfChange { id: number; hides: string; itemGroup: string; nam
 // ---------------------------------------------------------------- the list
 
 /** What a distributor would have to ask before quoting. Empty means ready to send. */
-export function gaps(item: Pick<RequestItem, 'productName' | 'brand' | 'sku' | 'packSize' | 'alternativesOk'>): string[] {
+export function gaps(item: Pick<RequestItem, 'productName' | 'brand' | 'sku' | 'packSize' | 'alternativesOk' | 'seq'>): string[] {
+  // The amount is one of the questions, and any maker can make a sequence.
+  if (item.seq) return seqGaps(item.seq);
   const missing: string[] = [];
   const sized = item.packSize || item.sku || /\d\s?(?:u|units?|µl|ul|ml|l|µg|ug|mg|g|kg|nmol|µmol|umol|bp|mer|rxns?|reactions?|preps?|tests?|assays?|tubes?|pcs|pack|cm|mm)\b/i.test(item.productName);
   if (!sized) missing.push('pack size');
@@ -141,7 +146,7 @@ export function matchDistributors(items: RequestItem[], distributors: Distributo
       const key = item.brand ? supplierKey(item.brand) : listed.find((p) => p.distributorId === d.id && item.sku && p.skuKey === skuKey(item.sku))?.brandKey;
       const brand = key ? mine.find((b) => b.brandKey === key) : undefined;
       if (brand) used.set(brand.brandKey, show(brand));
-      if (brand || item.brand || !item.alternativesOk || !any) return Boolean(brand);
+      if (brand || item.brand || !(item.alternativesOk || item.seq) || !any) return Boolean(brand);
       const fits = mine.filter((b) => any.makes(item.id, b.brandKey));
       fits.forEach((b) => used.set(b.brandKey, show(b)));
       return fits.length > 0 || any.listedBy(item.id, d.id);
@@ -150,9 +155,10 @@ export function matchDistributors(items: RequestItem[], distributors: Distributo
     itemIds.filter((i) => items.find((x) => x.id === i)!.brand || items.find((x) => x.id === i)!.sku).forEach((i) => covered.add(i));
     return { distributorId: d.id, itemIds, brands: [...used.values()], general: false };
   });
+  // A seller of gloves and tubes does not need to see anyone's sequences.
   for (const d of distributors.filter((x) => x.generalSupplies)) {
     const match = matches.find((m) => m.distributorId === d.id)!;
-    const extra = items.filter((i) => !covered.has(i.id) && !match.itemIds.includes(i.id) && (!i.brand || i.alternativesOk)).map((i) => i.id);
+    const extra = items.filter((i) => !covered.has(i.id) && !match.itemIds.includes(i.id) && !i.seq && (!i.brand || i.alternativesOk)).map((i) => i.id);
     if (extra.length === 0) continue;
     match.general = true;
     match.itemIds = [...match.itemIds, ...extra].sort((a, b) => a - b);
@@ -176,8 +182,9 @@ export function makersFor(items: RequestItem[], unmatched: number[], suppliers: 
 
 // ---------------------------------------------------------------- the message
 
+/** Emails say how many sequences and what is asked. The sequences stay on the private page. */
 export const itemLine = (i: RequestItem) =>
-  `- ${i.quantity} x ${i.productName}${i.packSize ? `, ${i.packSize}` : ''}${i.brand ? `, ${i.brand}` : ''}${i.sku ? `, cat. no. ${i.sku}` : ''}${i.alternativesOk ? ' (an equivalent is fine)' : ''}`;
+  `- ${i.quantity} x ${i.seq ? noBases(i.productName) : i.productName}${i.packSize ? `, ${i.packSize}` : ''}${i.brand ? `, ${i.brand}` : ''}${i.sku ? `, cat. no. ${i.sku}` : ''}${i.seq ? `\n  ${noBases(summary(i.seq))}` : i.alternativesOk ? ' (an equivalent is fine)' : ''}`;
 
 /** The exact words a seller receives. The lab reads them on screen before anything is sent. */
 export function requestText(
@@ -190,6 +197,7 @@ export function requestText(
       `Dear ${sellerName},`,
       `${contact.name} at ${contact.institution} in ${r.city}, ${r.country} ${kind === 'reminder' ? 'is still waiting for' : 'would like'} a quotation for:`,
       r.items.filter((x) => itemIds.includes(x.id)).map(itemLine).join('\n'),
+      ...(r.items.some((x) => itemIds.includes(x.id) && x.seq && (x.seq.facts ?? x.seq.seqs).length) ? ['The sequences are on the private page below.'] : []),
       ...(r.note ? [`Note from the lab: ${r.note}`] : []),
       `Please answer by ${r.replyBy}.${r.neededBy ? ` The lab needs the goods by ${r.neededBy}.` : ''}`,
       ...(maker ? [`We know of no authorised distributor of yours in ${r.country}. If you have one, please tell us on the page below. Otherwise, please quote directly.`] : []),

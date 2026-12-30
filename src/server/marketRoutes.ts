@@ -45,6 +45,7 @@ export function createMarketRouters(ready: () => Promise<void>, requireStaff: Re
   open.post('/requests', requireJwtUser, handle((req, body) => market.createRequest(req.authUser!, body)));
   open.post('/requests/:id/ask', requireJwtUser, handle((req, body) => market.askMore(req.authUser!, idFrom(req), body)));
   open.post('/requests/:id/close', requireJwtUser, handle((req) => market.closeRequest(req.authUser!, idFrom(req))));
+  open.post('/requests/:id/sequences', requireJwtUser, handle((req, body) => market.showSequences(req.authUser!, idFrom(req), body)));
   open.post('/requests/:id/orders', requireJwtUser, handle((req, body) => market.placeOrder(req.authUser!, idFrom(req), body)));
   open.post('/invites/:id/quote', requireJwtUser, handle((req, body) => market.labQuote(req.authUser!, idFrom(req), body.quote)));
   open.post('/orders/:id/again', requireJwtUser, handle((req, body) => market.reorder(req.authUser!, idFrom(req), body)));

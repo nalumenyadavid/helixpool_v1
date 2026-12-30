@@ -109,11 +109,12 @@ export function HelpView({ listing }: { listing: PoolListing | null }) {
       <Part title="Privacy">
         <ul className="list-disc pl-5 space-y-1.5">
           <li>{company} keeps your name, institution, contact details, TIN, orders and receipts to run your orders and meet tax law.</li>
-          <li>The sellers you choose see your name, institution, email, phone, city and the items. They never see other sellers’ prices or a price you noted for yourself.</li>
-          <li>For the weekly pool, the supplier, importer, clearing agent and courier see what they need to deliver. End users’ names go on the papers because customs asks.</li>
-          <li>Other labs never see your name or your order.</li>
+          <li>The sellers you choose see your name, institution, email, phone, city and the items. If you order primers, genes or plasmids, they also see your sequences while your request is open, unless you hide them until you order. Emails never contain the sequences. They never see other sellers’ prices or a price you noted for yourself.</li>
+          <li>For the weekly pool, the supplier, importer, clearing agent and courier see what they need to deliver. The maker and our team see your sequences, because they must be made. End users’ names go on the papers because customs asks.</li>
+          <li>Other labs never see your name, your order or your sequences.</li>
+          <li>We find primers, genes and plasmids in your list with rules inside HelixPool. No sequence you paste is sent to an AI service.</li>
           <li>{c?.importer.name || 'The importer'} and HelixPool keep invoices and tax papers for as long as tax law requires.</li>
-          {listing?.canReadFiles && <li>If you upload a quotation, Google’s Gemini service reads it to fill in your list.</li>}
+          {listing?.canReadFiles && <li>If you upload a quotation, Google’s Gemini service reads it to fill in your list, with any sequences in it. Paste sequences instead to keep them inside HelixPool.</li>}
           <li>Ask us to see, correct or delete your data. We delete everything that tax law does not make us keep.{c?.company.dataProtectionNo && ` Data protection registration ${c.company.dataProtectionNo}.`}</li>
         </ul>
       </Part>

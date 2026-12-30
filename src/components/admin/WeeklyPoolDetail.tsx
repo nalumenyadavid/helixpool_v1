@@ -1,4 +1,6 @@
 import React, { useCallback, useState } from 'react';
+import { splitDetails } from '../../lib/sequence';
+import { PoolDetails } from '../SequenceForm';
 import { closingTime, count, day, kg, timeLeft, usd } from '../../lib/poolFormatting';
 import { ADVANCE_LABELS, EDITABLE_STAGES, STAGE_LABELS } from '../../lib/poolLifecycle';
 import { HAZARD_LABELS, HAZARDS, TEMPERATURE_LABELS, TEMPERATURES } from '../../lib/poolingEngine';
@@ -152,7 +154,8 @@ function ItemRow({ item, editable, pool, call, run, busy }: Part & { item: ItemV
           <p className="font-semibold">{item.quantity} × {item.productName}{item.sku && <span className="font-normal text-slate-600"> {item.sku}</span>}</p>
           <p className="text-slate-700">{lab} · {TEMPERATURE_LABELS[item.temperature]}{item.hazard !== 'none' && ` · ${HAZARD_LABELS[item.hazard]}`} · {END_USE_LABELS[item.endUse]}{item.hsCode && ` · code ${item.hsCode}, duty ${item.dutyPct}%`}</p>
           {editable && missing.length > 0 && <p className="font-medium text-amber-900">Missing: {missing.join(', ')}</p>}
-          {item.note && <p>Lab’s note: {item.note}</p>}
+          {splitDetails(item.note).note && <p>Lab’s note: {splitDetails(item.note).note}</p>}
+          {splitDetails(item.note).details && <PoolDetails text={splitDetails(item.note).details} name={`item-${item.id}`} />}
         </div>
         <span className="tabular-nums">{item.unitPriceUsd === null ? 'No price' : usd(item.unitPriceUsd * item.quantity)}</span>
         {editable && <button type="button" aria-expanded={editing} onClick={() => setEditing(!editing)} className={secondaryClass}>{missing.length ? 'Check' : 'Edit'}</button>}

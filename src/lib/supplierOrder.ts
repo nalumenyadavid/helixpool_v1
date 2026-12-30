@@ -3,6 +3,7 @@ import type { BusinessConfig } from './business.ts';
 import { csvSafeCell } from './csv.ts';
 import { HAZARD_LABELS, TEMPERATURE_LABELS } from './poolingEngine.ts';
 import type { PoolView } from './poolView.ts';
+import { splitDetails } from './sequence.ts';
 import { END_USE_LABELS, invoiceStatement } from './ugandaPermits.ts';
 
 const memberRef = (pool: Pick<PoolView, 'poolCode' | 'members'>, memberId: number) =>
@@ -24,6 +25,8 @@ export function supplierOrderView(pool: PoolView, config: BusinessConfig) {
         id: i.id, ref: memberRef(pool, i.memberId), box: pkg.label, productName: i.productName, sku: i.sku, quantity: i.quantity,
         storage: TEMPERATURE_LABELS[i.temperature], hazard: HAZARD_LABELS[i.hazard], endUser: `${lab.institution}, ${lab.deliveryCity}`,
         endUse: i.endUse === 'unknown' ? 'To be confirmed' : END_USE_LABELS[i.endUse], hsCode: i.hsCode, statement: invoiceStatement(i.productName, i.endUse),
+        // The lab's own note stays with our team. Only what the maker needs goes on.
+        details: splitDetails(i.note).details,
       };
     })),
   };
@@ -61,8 +64,8 @@ export function cleanReply(raw: unknown, itemIds: number[]): SupplierReply | str
 
 /** Every item grouped by box, ready to send to the supplier as one order. */
 export function supplierOrderCsv(order: SupplierOrderView): string {
-  const header = ['Order', 'Line', 'Box', 'Label with', 'Product', 'Catalogue number', 'Quantity', 'Storage', 'Hazard', 'End user', 'End use', 'Customs code (suggested)', 'Invoice wording'];
-  const rows = order.lines.map((l, i) => [order.orderNo, i + 1, l.box, l.ref, l.productName, l.sku, l.quantity, l.storage, l.hazard, l.endUser, l.endUse, l.hsCode, l.statement]);
+  const header = ['Order', 'Line', 'Box', 'Label with', 'Product', 'Catalogue number', 'Quantity', 'Storage', 'Hazard', 'End user', 'End use', 'Customs code (suggested)', 'Invoice wording', 'Sequences and details'];
+  const rows = order.lines.map((l, i) => [order.orderNo, i + 1, l.box, l.ref, l.productName, l.sku, l.quantity, l.storage, l.hazard, l.endUser, l.endUse, l.hsCode, l.statement, l.details]);
   return [header, ...rows].map((r) => r.map(csvSafeCell).join(',')).join('\r\n');
 }
 
@@ -78,6 +81,7 @@ export function supplierOrderText(order: SupplierOrderView, link = ''): string {
     order.buyer && `Buyer: ${[order.buyer.name, order.buyer.address, order.buyer.tin && `TIN ${order.buyer.tin}`].filter(Boolean).join(', ')}`,
     order.shipTo.address && `Deliver to: ${[order.shipTo.name, order.shipTo.address].filter(Boolean).join(', ')}`,
     boxes.join('\n\n'),
+    order.lines.some((l) => l.details) && `The sequences and details are ${link ? 'on the page below and ' : ''}in the attached order file.`,
     link
       ? `Please confirm prices, stock, the transport charge and the ready date here. No account is needed:\n${link}`
       : 'Please confirm the price and stock of each item, the total transport charge and the date it will be ready.',

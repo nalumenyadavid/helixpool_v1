@@ -38,9 +38,15 @@ Oligo(dT) primer | 1 vial | f- | NTP | oligo dt; oligo(dt) | cDNA from messenger
 Random hexamer primers | 1 vial | f- | NTP | random hexamer; random primer | cDNA from all RNA
 RNase inhibitor | 2,000 U; 10,000 U | f- | NTPR | rnase inhibitor; ribolock; rnasin | Protects RNA`,
   'Primers and DNA synthesis': `
-Custom DNA primer, desalted, 25 nmol | 1 primer; 2 primers; 10 primers | r- | IFTMK | primer 25 nmol; custom primer; custom oligo | Paste the sequence in the note
-Dual-labelled qPCR probe, 100 nmol | 1 probe | f- | IFTMK | labelled probe; labeled probe | Paste the sequence and dyes in the note
-Gene fragment, synthetic, up to 500 bp | 1 fragment | f- | IFTK | gene fragment; gblock | Paste the sequence in the note
+Custom DNA primer, desalted, 25 nmol | 1 primer; 2 primers; 10 primers | r- | IFTMK | primer 25 nmol; custom primer; custom oligo | You add the sequences when you order
+Dual-labelled qPCR probe, 100 nmol | 1 probe | f- | IFTMK | labelled probe; labeled probe | You add the sequences and dyes when you order
+Gene fragment, synthetic, up to 500 bp | 1 fragment | f- | IFTK | gene fragment; gblock | You add the sequence when you order
+Gene synthesis, cloned in a plasmid | 1 gene | f- | TK | gene synthesis; synthetic gene | You add the sequence, vector and host when you order
+siRNA duplex, custom | 1 duplex | f- | ITMK | sirna | Silencing a gene in cells
+Guide RNA for CRISPR, custom | 1 guide | f- | ITK | sgrna; guide rna; crrna | Gene editing with Cas9
+Plasmid from a collection or catalogue | 1 plasmid | f- | NTK | plasmid dna; cloning vector; expression vector | You name the plasmid when you order
+Bacteriophage from a collection | 1 vial | c- | N | bacteriophage | You name the phage and its host when you order
+Phage display library | 1 library | f- | N | phage display | Finding peptides that bind a target
 16S rRNA universal primer pair (27F and 1492R) | 1 pair | f- | IFTM | 27f; 1492r | Bacterial identification`,
   'DNA and RNA extraction': `
 Genomic DNA extraction kit, blood and tissue | 50 preps; 250 preps | r- | QTPZM | genomic dna; dna mini kit; dneasy | Blood, tissue and cells

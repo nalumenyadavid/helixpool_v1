@@ -30,6 +30,18 @@ Staff only see requests that need a person. Without an email service, each messa
 - Letters are drafts for a person to check and sign.
 - A company also needs to accept the promise on faulty goods before it can be approved.
 
+## Items made to a sequence
+
+Primers, probes, RNA oligos, genes, plasmids and phages open extra questions. The rules are in `src/lib/sequence.ts`.
+
+- **Spotting them** uses the product name and the sequence itself. It is instant, needs no AI key, and leaves kits, enzymes and ladders alone. The lab can change the type, or say it is an ordinary product. AI is used only when a lab uploads a PDF or Excel file.
+- **Questions** depend on the type: amount, purification, dyes, vector, resistance, host strain, titre and so on. Only the ones a maker cannot quote without are required. A lab with no sequence yet can describe the target.
+- **Sequences** can be typed, pasted or uploaded as FASTA, GenBank, CSV or text. Wrong letters stop the order. Odd length, GC, repeats and duplicates only warn. Limits: 200 sequences and 200,000 letters in one item, 400,000 in one request.
+- **Who sees them**: the lab, and the sellers it asked while the request is open. The lab can hide them until it orders, and then only that seller sees them. Emails and staff lists show the number and length only. In the weekly pool, staff and the maker see them, because the order must be made.
+- **Sellers** are found by the maker they are checked for, or because their price list has such items. Sellers of general supplies are not asked.
+- **Permits**: plasmids, phages and strains bring up the UNCST guidance. Makers also screen sequences and buyers, and may refuse an order.
+- **Database**: nothing new. Quote requests keep the details inside the item; pool items keep them inside the note.
+
 ## Speed
 
 - Quotes are due in two working days. Weekends do not count.

@@ -3,12 +3,14 @@ import { Search, Trash2, Upload } from 'lucide-react';
 import { addDays, COUNTRIES, requestText, today, type RequestItem } from '../../lib/market';
 import type { MarketPlan, PriceHit } from '../../lib/marketService';
 import { parseList } from '../../lib/parseList';
+import { blankDetails, detectKind, nameFor, seqProblems, takeSequences, type SeqKind } from '../../lib/sequence';
+import { KindPicker, lifted, SequenceForm } from '../SequenceForm';
 import { count, day } from '../../lib/poolFormatting';
 import { TEMPERATURE_LABELS, TEMPERATURES } from '../../lib/poolingEngine';
 import { readFile } from '../../lib/receiptUpload';
 import { END_USE_LABELS, END_USES } from '../../lib/ugandaPermits';
 import { apiService, type AuthUserDto, type DraftLine, type PoolListing } from '../../services/apiService';
-import { marketApi, newDraft, type QuoteDraft } from '../../services/marketApi';
+import { detailsOf, marketApi, newDraft, type QuoteDraft } from '../../services/marketApi';
 import { emptyLine } from '../pooledpay/OrderView';
 import { addWorkingDays } from '../../lib/trust';
 import { FileButton, PromiseDetails, Record } from './Parts';
@@ -30,13 +32,15 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
   useEffect(() => { if (user) setF((old) => ({ ...old, city: old.city || user.deliveryCity })); }, [user]);
 
   const ready = list.filter((l) => l.productName.trim());
-  const items = ready.map(({ key: _key, ...l }) => ({ ...l, endUse: f.endUse }));
-  const question = JSON.stringify([items, f.country]);
+  const items = ready.map(({ key: _key, ...l }) => ({ ...l, seq: detailsOf(l), endUse: f.endUse }));
+  // Finding sellers needs the kind of item, never the sequences, so those stay here until the lab sends.
+  const asked = items.map((i) => (i.seq ? { ...i, note: '', seq: { ...i.seq, seqs: [], fields: { ...i.seq.fields, notes: '', target: '' } } } : i));
+  const question = JSON.stringify([asked, f.country]);
   useEffect(() => {
     if (items.length === 0) { setPlan(null); return; }
     let current = true;
     const timer = setTimeout(() => {
-      marketApi.plan(items, f.country).then((data) => current && setPlan({ for: question, data }), () => undefined); // a half-typed number: it returns once valid
+      marketApi.plan(asked, f.country).then((data) => current && setPlan({ for: question, data }), () => undefined); // a half-typed number: it returns once valid
     }, 400);
     return () => { current = false; clearTimeout(timer); };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- `question` holds everything the request uses
@@ -51,7 +55,7 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
   const sellers = data?.options.filter((o) => !off.includes(`d${o.distributorId}`)) ?? [];
   const makers = data?.makers.filter((m) => !off.includes(`m${m.name}`)) ?? [];
   const chosen = sellers.length + makers.length;
-  const open = data?.items.filter((i) => i.gaps.length).length ?? 0;
+  const open = items.filter((i, n) => (i.seq ? seqProblems(i.seq) : data?.items[n]?.gaps ?? []).length).length;
   const toggle = (id: string) => { setOff((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id])); set({}); };
   const first = sellers[0] ?? makers[0];
 
@@ -169,7 +173,7 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
             {f.country === 'Uganda' && (
               <section className={`${cardClass} flex flex-wrap items-center justify-between gap-3 text-sm`}>
                 <div className="max-w-xl"><h2 className="text-base font-semibold">Or import it in the weekly pool</h2><p className="text-slate-700">Labs that order from the same maker share one shipment. It is slower than local stock. You need to name a maker for each item.</p></div>
-                <button type="button" disabled={ready.length === 0} className={secondaryClass} onClick={() => { onPool(ready.map((l) => emptyLine({ supplierName: l.brand, productName: [l.productName, l.packSize].filter(Boolean).join(', '), sku: l.sku, quantity: l.quantity, unitPriceUsd: l.knownPriceUsd, temperature: l.temperature, endUse: f.endUse, note: l.note }))); setList([]); }}>Move my list to the weekly pool</button>
+                <button type="button" disabled={ready.length === 0} className={secondaryClass} onClick={() => { onPool(ready.map((l) => emptyLine({ supplierName: l.brand, productName: [l.productName, l.packSize].filter(Boolean).join(', '), sku: l.sku, quantity: l.quantity, unitPriceUsd: l.knownPriceUsd, temperature: l.temperature, endUse: f.endUse, note: l.note, seq: detailsOf(l) }))); setList([]); }}>Move my list to the weekly pool</button>
               </section>
             )}
           </form>
@@ -198,7 +202,14 @@ function AddItems({ listing, names, signedIn, country, onAdd }: { listing: PoolL
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<PriceHit[] | null>(null);
   const { busy, run, messages, setError } = useAction();
-  const fromText = (raw: string) => parseList(raw, names).map((l) => newDraft({ productName: l.productName, sku: l.sku, quantity: String(l.quantity), knownPriceUsd: l.unitPriceUsd, brand: l.supplierName }));
+  const fromText = (raw: string) => {
+    // Ten primers in a list become one item with ten sequences.
+    const { rest, found } = takeSequences(raw);
+    return [
+      ...parseList(rest, names).map((l) => { const d = newDraft({ productName: l.productName, sku: l.sku, quantity: String(l.quantity), knownPriceUsd: l.unitPriceUsd, brand: l.supplierName }); return { ...d, ...lifted(d) }; }),
+      ...found.map((seq) => newDraft({ productName: nameFor(seq.kind), seq })),
+    ];
+  };
   const take = (found: QuoteDraft[]) => {
     if (found.length === 0) throw new Error('We found no items. Type one item per line instead.');
     onAdd(found);
@@ -207,17 +218,17 @@ function AddItems({ listing, names, signedIn, country, onAdd }: { listing: PoolL
     if (/\.(csv|txt)$/i.test(file.name)) { take(fromText(await file.text())); return; }
     if (!signedIn) throw new Error('Sign in first to read a PDF or spreadsheet. Or paste the list here.');
     const { items } = await apiService.pools.readFile({ name: file.name, dataBase64: (await readFile(file)).contentBase64 });
-    take(items.map((i) => newDraft({
+    take(items.map((i) => { const d = newDraft({
       productName: String(i.description ?? ''), sku: String(i.supplier_sku ?? ''), quantity: String(i.quantity ?? 1), knownPriceUsd: i.unit_price_usd == null ? '' : String(i.unit_price_usd),
-      brand: i.supplier === 'unknown' ? '' : String(i.supplier ?? ''), temperature: String(i.temperature_regime ?? 'unknown'),
-    })));
+      brand: i.supplier === 'unknown' ? '' : String(i.supplier ?? ''), temperature: String(i.temperature_regime ?? 'unknown'), seq: readKind(i),
+    }); return { ...d, ...lifted(d) }; }));
   };
   const search = () => void run(async () => setHits((await marketApi.search(query, country)).results));
 
   return (
     <section className={`${cardClass} space-y-4`}>
       <div className="space-y-3">
-        <Field label="Paste your list, one item per line" hint="For example: 2 x Taq polymerase 500 U (M0273S) from NEB">
+        <Field label="Paste your list, one item per line" hint="For example: 2 x Taq polymerase 500 U (M0273S) from NEB. Primers, probes and genes: paste the names and sequences here too.">
           <textarea rows={3} value={text} onChange={(e) => { setText(e.target.value); setError(''); }} className={inputClass} />
         </Field>
         {messages}
@@ -254,8 +265,15 @@ function AddItems({ listing, names, signedIn, country, onAdd }: { listing: PoolL
   );
 }
 
+/** The AI that reads files also says when an item is an oligo or a gene. The name decides when it says more. */
+function readKind(i: Record<string, unknown>) {
+  const kind = detectKind(String(i.description ?? '')) ?? ({ standard_oligo: 'primer', modified_oligo: 'primer', gene_fragment: 'gene' } as Record<string, SeqKind>)[String(i.product_category)];
+  return kind ? blankDetails(kind) : undefined;
+}
+
 function ItemCard({ line, info, onChange, onRemove }: { line: QuoteDraft; info?: MarketPlan['items'][number]; onChange: (patch: Partial<QuoteDraft>) => void; onRemove: () => void }) {
-  const missing = info?.gaps ?? [];
+  const seq = detailsOf(line);
+  const missing = seq ? seqProblems(seq) : info?.gaps ?? [];
   const text = (key: 'productName' | 'brand' | 'sku' | 'packSize' | 'quantity' | 'note', label: string, className: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, lacks = false) => (
     <Field label={label} className={className}><input value={line[key]} onChange={(e) => onChange({ [key]: e.target.value })} className={`${inputClass} ${lacks ? 'border-amber-500! bg-amber-50!' : ''}`} {...props} /></Field>
   );
@@ -263,14 +281,17 @@ function ItemCard({ line, info, onChange, onRemove }: { line: QuoteDraft; info?:
   return (
     <li className={`${cardClass} space-y-3`}>
       <div className="grid grid-cols-2 sm:grid-cols-12 gap-3">
-        {text('productName', 'Product', 'col-span-2 sm:col-span-4', { required: true })}
-        {text('brand', 'Brand', 'col-span-2 sm:col-span-3', { list: 'brands' }, noMaker)}
+        {text('productName', 'Product', 'col-span-2 sm:col-span-4', { required: true, onBlur: () => { const moved = lifted(line); if (moved) onChange(moved); } })}
+        {text('brand', seq ? 'Maker, if you prefer one' : 'Brand', 'col-span-2 sm:col-span-3', { list: 'brands' }, noMaker)}
         {text('sku', 'Catalogue number', 'sm:col-span-2', {}, noMaker)}
-        {text('packSize', 'Pack size', 'sm:col-span-2', {}, missing.includes('pack size'))}
-        {text('quantity', 'Quantity', 'sm:col-span-1', { type: 'number', min: 1, step: 1, required: true, inputMode: 'numeric' })}
+        {!seq && text('packSize', 'Pack size', 'sm:col-span-2', {}, missing.includes('pack size'))}
+        {text('quantity', seq ? 'How many sets' : 'Quantity', seq ? 'sm:col-span-3' : 'sm:col-span-1', { type: 'number', min: 1, step: 1, required: true, inputMode: 'numeric' })}
       </div>
-      {missing.length > 0 && <p className="text-sm text-amber-900">Add the {missing.join(' and the ')}, so sellers can quote without calling you.{noMaker && ' Or tick that any brand is fine.'}</p>}
-      <label className="flex items-center gap-3 min-h-11 text-sm"><input type="checkbox" checked={line.alternativesOk} onChange={(e) => onChange({ alternativesOk: e.target.checked })} className={check} />An equivalent from another brand is fine</label>
+      {seq && <KindPicker value={seq} guessed={line.seq === undefined} onChange={(d) => onChange({ seq: d })} />}
+      {seq && <SequenceForm value={seq} onChange={(d) => onChange({ seq: d })} />}
+      {seq && missing.length > 0 && <p className="text-sm text-amber-900">Still needed: {missing.join('; ')}.</p>}
+      {!seq && missing.length > 0 && <p className="text-sm text-amber-900">Add the {missing.join(' and the ')}, so sellers can quote without calling you.{noMaker && ' Or tick that any brand is fine.'}</p>}
+      {!seq && <label className="flex items-center gap-3 min-h-11 text-sm"><input type="checkbox" checked={line.alternativesOk} onChange={(e) => onChange({ alternativesOk: e.target.checked })} className={check} />An equivalent from another brand is fine</label>}
       {info && (
         <div className="text-sm text-slate-700 space-y-1">
           {info.storage && <p>Storage: {info.storage}.{info.storageGuessed && ' We worked this out from the name. Correct it below if it is wrong.'}</p>}
@@ -285,10 +306,11 @@ function ItemCard({ line, info, onChange, onRemove }: { line: QuoteDraft; info?:
       )}
       <div className="flex items-start justify-between gap-3">
         <details className="flex-1 text-sm">
-          <summary className="min-h-11 flex items-center cursor-pointer font-medium underline underline-offset-4">Storage and note</summary>
+          <summary className="min-h-11 flex items-center cursor-pointer font-medium underline underline-offset-4">{seq ? 'Storage and note' : 'Storage, note and sequences'}</summary>
           <div className="grid sm:grid-cols-2 gap-3 pt-2">
             <Field label="Storage"><select value={line.temperature} onChange={(e) => onChange({ temperature: e.target.value })} className={inputClass}>{TEMPERATURES.map((t) => <option key={t} value={t}>{TEMPERATURE_LABELS[t]}</option>)}</select></Field>
-            {text('note', 'Note, such as a sequence or grade', '')}
+            {text('note', 'Note, such as a grade', '')}
+            {!seq && <KindPicker value={null} guessed={false} onChange={(d) => onChange({ seq: d })} />}
           </div>
         </details>
         <button type="button" onClick={onRemove} aria-label={`Remove ${line.productName || 'this item'}`} className="size-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-red-800 hover:bg-red-50"><Trash2 className="size-5" /></button>

@@ -196,3 +196,72 @@ test('only real pictures and PDFs are kept', () => {
   assert.throws(() => readUpload(file('%PDF-1.4', 'text/html')), /PDF/);
   assert.throws(() => readUpload({ ...file('', 'application/pdf'), contentBase64: 'JVBERi0x"onload' }), /PDF/);
 });
+
+const KPC = 'ATGTCACTGTATCGCCGTCTA';
+const primers = { productName: 'Custom DNA primers', quantity: 1, temperature: 'unknown', endUse: 'research', seq: { kind: 'primer', fields: { scale: '25 nmol', purity: 'Desalted', supplied: 'Dry' }, seqs: [{ name: 'KPC-F', seq: KPC }, { name: 'KPC-R', seq: 'TTACTGCCCGTTGACGCCC' }] } };
+/** Firm 1 makes oligos, firm 2 only lists them, firm 3 does neither but sells general supplies. */
+async function withOligos() {
+  const s = await setup();
+  const page = async (n: number) => (await s.m.portalLink(s.firms[n], false)).url.split('/').at(-1)!;
+  await s.m.claimBrand(await page(0), { brand: 'IDT', proof: 'Letter', expiresOn: '' });
+  const idt = (await s.m.overview()).distributors.find((d) => d.id === s.firms[0])!.brands.find((b) => /IDT|Integrated/.test(b.brand))!;
+  await s.m.checkBrand(idt.id, { checked: true });
+  await s.m.savePrices(await page(1), { currency: 'USD', cells: [['Product', 'Price'], ['Custom primer synthesis, per base', '0.4']] });
+  await s.m.saveDistributor(s.firms[2], { ...(await s.m.overview()).distributors.find((d) => d.id === s.firms[2])!, generalSupplies: true });
+  s.sent();
+  const send = (seq: object = {}, extra: object = {}) => s.m.createRequest(user, { items: [{ ...primers, seq: { ...primers.seq, ...seq }, ...extra }], city: 'Kampala', distributorIds: s.firms, reviewed: true, allowMore: false });
+  return { ...s, send };
+}
+
+test('primers go to sellers that make or list them, and no email holds a sequence', async () => {
+  const s = await withOligos();
+  await s.send();
+  assert.deepEqual(s.mail.map((x) => x.to).sort(), ['f1@x.test', 'f2@x.test']);
+  assert.ok(s.mail.every((x) => !x.body.includes(KPC) && !x.body.includes('KPC') && x.body.includes('2 sequences, 19 to 21 bases each') && x.body.includes('private page')));
+  const item = (await s.m.openInvite(s.link('f1@x.test'))).items[0];
+  assert.equal(item.seq?.seqs[0].seq, KPC);
+  assert.ok(!JSON.stringify(await s.m.overview()).includes(KPC));
+});
+
+test('hidden sequences open for the seller that gets the order, and only for it', async () => {
+  const s = await withOligos();
+  const { id } = await s.send({ hidden: true }, { productName: `KPC primer ${KPC}` });
+  const [one, two] = [s.link('f1@x.test'), s.link('f2@x.test')];
+  const sees = async (token: string) => JSON.stringify(await s.m.openInvite(token)).includes(KPC);
+  assert.deepEqual([await sees(one), await sees(two)], [false, false]);
+  assert.ok(s.mail.every((x) => !x.body.includes(KPC)));
+  assert.deepEqual((await s.m.openInvite(one)).items[0].seq?.facts?.map((f) => f.length), [21, 19]);
+  await s.m.showSequences(user, id, { hidden: false });
+  assert.deepEqual([await sees(one), await sees(two)], [true, true]);
+  await assert.rejects(s.m.showSequences({ ...user, id: 2 }, id, { hidden: false }), /could not find/);
+  await s.m.showSequences(user, id, { hidden: true });
+  await s.m.answerInvite(one, s.offer);
+  const invite = (await s.m.listMine(user)).requests[0].invites.find((i) => i.quote)!;
+  const buy = (viaOffice: boolean) => s.m.placeOrder(user, id, { inviteId: invite.id, itemIds: [1], quoteAt: invite.quote!.at, viaOffice });
+  const waiting = await buy(true);
+  assert.equal(await sees(one), false);
+  await s.m.labOrder(user, waiting.id, { action: 'send', poNumber: 'LPO 1' });
+  assert.deepEqual([await sees(one), await sees(two)], [true, false]);
+});
+
+test('losing sellers lose sight of the sequences when the request closes', async () => {
+  const s = await withOligos();
+  const { id } = await s.send();
+  const token = s.link('f2@x.test');
+  assert.ok(JSON.stringify(await s.m.openInvite(token)).includes(KPC));
+  await s.m.closeRequest(user, id);
+  assert.ok(!JSON.stringify(await s.m.openInvite(token)).includes(KPC));
+});
+
+test('an unfinished or wrong sequence order is refused, and permits follow the real item', async () => {
+  const s = await withOligos();
+  await assert.rejects(s.send({ fields: {} }), /still needs: amount of each/);
+  await assert.rejects(s.send({ seqs: [] }), /the sequence, or what it should target/);
+  await assert.rejects(s.send({ seqs: [{ name: 'F', seq: 'HELLO' }] }), /Item 1, F: .* not a DNA/);
+  const plan = await s.m.plan({ items: [
+    { productName: 'pUC19', quantity: 1, seq: { kind: 'plasmid', fields: {} } }, { productName: 'T7', quantity: 1, seq: { kind: 'phage', fields: { type: 'An engineered phage' } } }, { ...primers },
+  ] });
+  assert.deepEqual(plan.items.map((i) => i.permits.filter((p) => p.level === 'required').map((p) => p.id)), [['plasmid'], ['gmo', 'plasmid'], []]);
+  const only = await s.m.plan({ items: [primers] });
+  assert.deepEqual(only.options.map((o) => o.distributorId).sort(), [s.firms[0], s.firms[1]].sort());
+});

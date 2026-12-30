@@ -1,9 +1,13 @@
 import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
+import { Pool } from 'pg';
 import { db } from './index.ts';
+import * as schema from './schema.ts';
 
 /**
  * Creates missing tables and columns at start-up, so a plain redeploy is enough.
- * It never removes anything. Matches src/db/schema.ts.
+ * It never removes anything. Must match src/db/schema.ts exactly: publishing in AI Studio removes live tables and
+ * columns that schema.ts does not list, so never take one out of that file while its data matters.
  */
 const STATEMENTS = [
   `CREATE TABLE IF NOT EXISTS "pooling_settings" (
@@ -250,16 +254,39 @@ const V42 = [
   `CREATE INDEX IF NOT EXISTS "mk_blobs_file" ON "mk_blobs" ("file_id")`,
 ];
 
+/**
+ * AI Studio gives the app a database user that may not create tables. When the app is published, AI Studio brings the
+ * live database in line with schema.ts by itself. The preview has its own database and gets no such step, so there the
+ * tables are made with the admin user, if AI Studio offers one, and the app's own user is given access to them.
+ */
+async function changeTables(work: (on: typeof db) => Promise<void>): Promise<void> {
+  const { SQL_ADMIN_USER: user, SQL_ADMIN_PASSWORD: password, SQL_USER: appUser } = process.env;
+  if (process.env.NODE_ENV === 'production' || !user || !password) return work(db);
+  const admin = new Pool({
+    host: process.env.SQL_HOST, database: process.env.SQL_DB_NAME, user, password, max: 1, connectionTimeoutMillis: 15000,
+  });
+  try {
+    const on = drizzle(admin, { schema });
+    await work(on);
+    if (appUser && appUser !== user) {
+      await on.execute(sql`grant select, insert, update, delete on all tables in schema public to ${sql.identifier(appUser)}`);
+      await on.execute(sql`grant usage, select on all sequences in schema public to ${sql.identifier(appUser)}`);
+    }
+  } finally {
+    await admin.end();
+  }
+}
+
 async function runOnce(marker: string, statements: string[]) {
   const ready = async (tx: Pick<typeof db, 'execute'>) =>
     (await tx.execute<{ ready: boolean }>(sql`select to_regclass(${`public.${marker}`}) is not null as ready`)).rows[0]?.ready;
   if (await ready(db)) return;
-  await db.transaction(async (tx) => {
+  await changeTables((on) => on.transaction(async (tx) => {
     // One server instance changes the database while any others wait.
     await tx.execute(sql`select pg_advisory_xact_lock(726001)`);
     if (await ready(tx)) return;
     for (const statement of statements) await tx.execute(sql.raw(statement));
-  });
+  }));
 }
 
 export async function ensureWeeklyPoolTables(): Promise<void> {

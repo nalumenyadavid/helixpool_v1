@@ -9,6 +9,7 @@ import { MAX_CYCLE_DAYS, MIN_CYCLE_DAYS, POOL_STAGES, type PoolStage } from '../
 import { toPlanItem, type IssueKind, type PermitRecord } from '../lib/poolView.ts';
 import { supplierOrderView } from '../lib/supplierOrder.ts';
 import { supplierKey } from '../lib/supplierMatching.ts';
+import { forPool } from '../lib/sequence.ts';
 import { END_USES, type EndUse } from '../lib/ugandaPermits.ts';
 import { messagingReady } from '../notifications/service.ts';
 import { copyToOpenOrders, requireJwtUser, type AuthedRequest } from './accounts.ts';
@@ -68,7 +69,6 @@ function lineFrom(body: Body, draft: boolean): BasketLine {
   const read = draft ? (key: string, max: number, _message: string) => text(body, key, max) : (key: string, max: number, message: string) => requiredText(body, key, max, message);
   return {
     supplierName: read('supplierName', 160, 'Choose the supplier for every item.'),
-    productName: read('productName', 200, 'Enter the product name.'),
     sku: text(body, 'sku', 80),
     quantity: quantityFrom(body),
     unitPriceUsd: priceFrom(body),
@@ -77,8 +77,12 @@ function lineFrom(body: Body, draft: boolean): BasketLine {
     temperature: choice<Temperature>(body, 'temperature', TEMPERATURES, 'unknown'),
     hazard: choice<Hazard>(body, 'hazard', HAZARDS, 'unknown'),
     endUse: choice<EndUse>(body, 'endUse', END_USES, 'unknown'),
-    note: text(body, 'note', 500),
+    ...made(body, { productName: read('productName', 200, 'Enter the product name.'), note: text(body, 'note', 500) }, draft),
   };
+}
+/** Items made to a sequence keep the maker's details in their note. */
+function made(body: Body, line: { productName: string; note: string }, draft: boolean) {
+  try { return forPool(line, body.seq, draft); } catch (err) { throw new PoolError(400, (err as Error).message); }
 }
 function linesFrom(body: Body, draft = false): NewItem[] {
   if (!Array.isArray(body.lines) || body.lines.length === 0) throw new PoolError(400, 'Add at least one item.');

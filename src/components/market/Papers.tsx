@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { noBases, summary } from '../../lib/sequence';
 import { money, today, totals, type MarketOrder } from '../../lib/market';
 import { day } from '../../lib/poolFormatting';
 import type { LabRequest } from '../../lib/marketService';
@@ -27,7 +28,7 @@ export function PaperDialog({ paper, r, onClose }: { paper: Paper; r: LabRequest
 }
 
 const Sign = ({ who }: { who: string[] }) => <div className="grid sm:grid-cols-3 gap-6 pt-8">{who.map((w) => <p key={w} className="border-t border-slate-500 pt-1">{w}</p>)}</div>;
-const itemName = (i: LabRequest['items'][number]) => [i.productName, i.packSize, i.brand, i.sku && `cat. no. ${i.sku}`].filter(Boolean).join(', ');
+const itemName = (i: LabRequest['items'][number]) => [i.productName, i.packSize, i.brand, i.sku && `cat. no. ${i.sku}`, i.seq && noBases(summary(i.seq))].filter(Boolean).join(', ');
 
 function Comparison({ r }: { r: LabRequest }) {
   const quotes = r.rows.map((row) => ({ row, i: r.invites.find((x) => x.id === row.inviteId)! }));

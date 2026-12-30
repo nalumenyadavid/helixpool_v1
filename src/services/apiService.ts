@@ -1,3 +1,4 @@
+import type { SeqDetails } from '../lib/sequence';
 import type { BasketEstimate } from '../lib/basket';
 import type { PublicConfig } from '../lib/business';
 import type { PublicUserDto } from '../lib/jwtAuth';
@@ -39,6 +40,8 @@ export interface DraftLine {
   hazard: string;
   endUse: string;
   note: string;
+  /** For items made to a sequence. Not set: we decide from the name. Null: an ordinary product. */
+  seq?: SeqDetails | null;
 }
 export interface Profile {
   fullName: string;

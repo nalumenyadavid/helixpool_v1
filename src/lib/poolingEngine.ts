@@ -147,6 +147,14 @@ const PRODUCT_RULES: ProductRule[] = [
     care: 'Import permit likely',
   },
   {
+    kind: 'phage',
+    pattern: /\b(?:bacterio)?phages?\b(?!.*\b(?:ligase|polymerase|kinase|lysozyme|kit)\b)/i,
+    temperature: '4C',
+    certain: false,
+    defaultWeightG: 100,
+    care: 'Import permit likely. Do not freeze unless the maker says so',
+  },
+  {
     kind: 'extraction or purification kit',
     pattern: /\b(?:extraction|purification|mini-?prep|midi-?prep|gel clean-?up|spin[- ]column)\b/i,
     temperature: 'ambient',

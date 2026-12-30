@@ -26,6 +26,11 @@ export async function seedMarket(m: Market, user: (id: number) => MarketUser, go
     pages.push(token((await m.portalLink(d.id, false)).url));
     if (prices.length) await m.savePrices(pages.at(-1)!, { currency: 'USD', cells: [['Product', 'Brand', 'Catalogue number', 'Pack size', 'Price'], ...prices] });
   }
+  // Makes primers and genes, so sequence orders have somebody to go to
+  await m.join({ name: 'Savanna Oligo Agents (sample)', city: 'Kampala', email: 'oligos@savanna.example.test', phone: '+256 700 000 015', contactName: 'Miriam Demo', countries: ['Uganda'], agree: true, promiseOk: true, promiseBy: 'Miriam Demo', brands: ['Integrated DNA Technologies', 'GenScript'].map((brand) => ({ brand, proof: 'Sample letter from the maker, 2 November 2026', expiresOn: day(340) })) });
+  const oligos = (await m.overview()).distributors.find((x) => x.name.startsWith('Savanna'))!;
+  for (const b of oligos.brands) await m.checkBrand(b.id, { checked: true });
+  await m.setStatus(oligos.id, 'approved');
   const ask = async (lab: number, items: object[], at: number, extra = {}) =>
     (goTo(at), (await m.createRequest(user(lab), { items, city: 'Kampala', distributorIds: firmIds, reviewed: true, allowMore: true, replyBy: day(at + 3), ...extra })).id);
   const quote = async (firm: number, requestId: number, base: number[], extra = {}) => {
@@ -79,6 +84,10 @@ export async function seedMarket(m: Market, user: (id: number) => MarketUser, go
   goTo(-0.3);
   await quote(0, open, [72, 0, 0]);
 
+  // Lakeview: primers, with the sequences hidden until it orders
+  await ask(1, [{ productName: 'Custom DNA primers', quantity: 1, temperature: 'ambient', endUse: 'research', seq: {
+    kind: 'primer', hidden: true, fields: { use: 'PCR', scale: '25 nmol', purity: 'Desalted', supplied: 'Dry' }, seqs: [{ name: '27F', seq: 'AGAGTTTGATCMTGGCTCAG' }, { name: '1492R', seq: 'TACGGYTACCTTGTTACGACTT' }],
+  } }], -0.2, { replyBy: day(2), distributorIds: [oligos.id] });
   // Riverside: a new request nobody has answered
   await ask(2, [item('Q5 High-Fidelity 2X Master Mix', 'New England Biolabs', 'M0492S', '100 reactions', 1)], -0.1, { replyBy: day(3) });
   // Lakeside: a brand no live distributor covers, so staff must find one

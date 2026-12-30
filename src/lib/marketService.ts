@@ -14,6 +14,7 @@ import {
   type Batch, type Claim, type Outcome, type Reminder, type Remedy, type StoredFile, type Upload,
 } from './trust.ts';
 import { CATALOGUE, GROUPS, isListed, makes, slug, type CatalogueItem } from './catalogue.ts';
+import { hide, listsKind, noBases, readDetails, ruleWords, SEQ_KINDS, SEQ_MAKERS } from './sequence.ts';
 import { supplierKey } from './supplierMatching.ts';
 import { classifyItem, TEMPERATURE_LABELS, TEMPERATURES, type Temperature } from './poolingEngine.ts';
 import { END_USES, permitsFor, type EndUse } from './ugandaPermits.ts';
@@ -52,6 +53,7 @@ export const isEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
 const MAX_ITEMS = 40;
 const MAX_ASKED = 8;
+const MAX_LETTERS_ASKED = 400_000;
 const REQUESTS_PER_DAY = 10;
 const BEFORE_SELLER_ACTS: OrderStatus[] = ['with_office', 'placed'];
 const NOT_LIVE: OrderStatus[] = ['declined', 'cancelled'];
@@ -138,8 +140,11 @@ export function createMarket(deps: Deps) {
   async function readItems(list: unknown, strict: boolean): Promise<RequestItem[]> {
     if (!Array.isArray(list) || list.length === 0) return fail(400, 'Add at least one item.');
     if (list.length > MAX_ITEMS) fail(400, `Send up to ${MAX_ITEMS} items in one request.`);
+    let bases = 0;
     return list.map((entry, n) => {
       const r = raw(entry);
+      const seq = checked(() => { try { return readDetails(r.seq); } catch (err) { throw new Error(`Item ${n + 1}, ${(err as Error).message}`); } });
+      if (strict && (bases += seq?.seqs.reduce((sum, s) => sum + s.seq.length, 0) ?? 0) > MAX_LETTERS_ASKED) fail(400, 'These sequences are too long for one request. Send them in two.');
       const quantity = Number(r.quantity);
       if (!Number.isInteger(quantity) || quantity < 1 || quantity > 10_000) fail(400, `Item ${n + 1}: enter a whole number for the quantity.`);
       const price = r.knownPriceUsd === '' || r.knownPriceUsd == null ? null : Number(r.knownPriceUsd);
@@ -148,14 +153,14 @@ export function createMarket(deps: Deps) {
         temperature: TEMPERATURES.includes(r.temperature as Temperature) ? String(r.temperature) : 'unknown',
         endUse: END_USES.includes(r.endUse as EndUse) ? (r.endUse as EndUse) : 'unknown',
         alternativesOk: r.alternativesOk === true, note: str(r.note, 300), knownPriceUsd: price !== null && Number.isFinite(price) && price >= 0 ? price : null,
-        ...(str(r.catalogueId, 120) ? { catalogueId: str(r.catalogueId, 120) } : {}),
+        ...(str(r.catalogueId, 120) ? { catalogueId: str(r.catalogueId, 120) } : {}), ...(seq ? { seq } : {}),
       };
       if (strict) {
         if (!item.productName) fail(400, `Item ${n + 1}: enter the product.`);
         const missing = gaps(item);
         if (missing.length) fail(400, `"${item.productName}" still needs: ${missing.join(' and ')}.`);
         // The lab saw this storage beside the item and could correct it, so cold rules can rely on it.
-        if (item.temperature === 'unknown') item.temperature = classifyItem({ productName: item.productName, declaredTemperature: 'unknown', declaredHazard: 'unknown' }).temperature;
+        if (item.temperature === 'unknown') item.temperature = classifyItem({ productName: item.productName + ruleWords(item.seq), declaredTemperature: 'unknown', declaredHazard: 'unknown' }).temperature;
         if (item.endUse === 'unknown') fail(400, 'Choose what the items are for. Sellers and customs both ask.');
       }
       return item;
@@ -202,7 +207,10 @@ export function createMarket(deps: Deps) {
       if (dIds.length === 0) return new Map<string, Price[]>();
       const [items, prices, brands] = await Promise.all([shelfItems(), store.find('prices', { distributorId: dIds }), store.find('brands', { distributorId: dIds })]);
       const shown = prices.filter((p) => mayShow(p, brands));
-      return new Map(items.map((i) => [i.id, shown.filter((p) => isListed(i, p))]));
+      return new Map([
+        ...items.map((i): [string, Price[]] => [i.id, shown.filter((p) => isListed(i, p))]),
+        ...SEQ_KINDS.map((k): [string, Price[]] => [`made:${k}`, shown.filter((p) => listsKind(k, p.productName))]),
+      ]);
     })();
     offers.set(country, { until: Date.now() + 300_000, rows });
     rows.catch(forgetOffers);
@@ -251,7 +259,7 @@ export function createMarket(deps: Deps) {
     const distributors = await available(country);
     const dIds = distributors.map((d) => d.id);
     const keys = items.map((i) => skuKey(i.sku)).filter(Boolean);
-    const picked = items.some((i) => i.catalogueId && !i.brand);
+    const picked = items.some((i) => (i.catalogueId || i.seq) && !i.brand);
     const [brands, listed, makers, kinds, found] = await Promise.all([
       dIds.length ? store.find('brands', { distributorId: dIds }) : [],
       dIds.length && keys.length ? store.find('prices', { distributorId: dIds, skuKey: keys }) : [],
@@ -259,19 +267,20 @@ export function createMarket(deps: Deps) {
     ]);
     const kindOf = (itemId: number) => kinds.find((k) => k.id === items.find((i) => i.id === itemId)?.catalogueId);
     const { matches, unmatched } = matchDistributors(items, distributors, brands, listed, {
-      makes: (itemId, key) => { const kind = kindOf(itemId); return Boolean(kind && makes(kind, key)); },
-      listedBy: (itemId, distributorId) => (found.get(kindOf(itemId)?.id ?? '') ?? []).some((p) => p.distributorId === distributorId),
+      makes: (itemId, key) => { const made = items.find((i) => i.id === itemId)?.seq?.kind; if (made) return SEQ_MAKERS[made].some((m) => supplierKey(m) === key); const kind = kindOf(itemId); return Boolean(kind && makes(kind, key)); },
+      listedBy: (itemId, distributorId) => (found.get(items.find((i) => i.id === itemId)?.seq ? `made:${items.find((i) => i.id === itemId)!.seq!.kind}` : kindOf(itemId)?.id ?? '') ?? []).some((p) => p.distributorId === distributorId),
     }, on());
     const record = await scores(matches.map((m) => m.distributorId));
     const nameOf = new Map(distributors.map((d) => [d.id, d.name]));
     return {
       items: items.map((item) => {
-        const c = classifyItem({ productName: item.productName, declaredTemperature: item.temperature as Temperature, declaredHazard: 'unknown' });
+        const what = item.productName + ruleWords(item.seq);
+        const c = classifyItem({ productName: what, declaredTemperature: item.temperature as Temperature, declaredHazard: 'unknown' });
         return {
           gaps: item.productName ? gaps(item) : ['product name'],
           storage: c.temperature === 'unknown' ? '' : TEMPERATURE_LABELS[c.temperature],
           storageGuessed: item.temperature === 'unknown' && c.temperature !== 'unknown',
-          permits: country === 'Uganda' ? permitsFor({ productName: item.productName, endUse: item.endUse, hazard: c.hazard }) : [],
+          permits: country === 'Uganda' ? permitsFor({ productName: what, endUse: item.endUse, hazard: c.hazard }) : [],
           listed: listed.filter((p) => item.sku && p.skuKey === skuKey(item.sku) && (!item.brand || !p.brandKey || p.brandKey === supplierKey(item.brand)))
             .map((p) => ({ from: nameOf.get(p.distributorId)!, productName: p.productName, brand: p.brand, packSize: p.packSize, price: money(p.price, p.currency), listedOn: p.listedOn })).slice(0, 4),
         };
@@ -348,6 +357,14 @@ export function createMarket(deps: Deps) {
   async function mineOrFail(s: Store, userId: number, id: number) {
     const [r] = await s.find('requests', { id, userId });
     return r ?? fail(404, 'We could not find that request.');
+  }
+
+  /** Show the sequences to the sellers asked, or hide them again until the lab orders. */
+  async function showSequences(user: MarketUser, id: number, body: Raw) {
+    await store.alone(`request:${id}`, async (tx) => {
+      const r = await mineOrFail(tx, user.id, id);
+      await tx.set('requests', id, { items: r.items.map((i) => (i.seq ? { ...i, seq: { ...i.seq, hidden: body.hidden === true } } : i)) });
+    });
   }
 
   async function listMine(user: MarketUser) {
@@ -483,6 +500,8 @@ export function createMarket(deps: Deps) {
     const same = (a: string, b: string) => slug(a) === slug(b);
     const lines = Object.fromEntries(items.flatMap((i) => {
       const kind = i.catalogueId && !i.brand ? kinds.find((k) => k.id === i.catalogueId) : undefined;
+      // List prices are for one primer, so they do not fit an item that holds several.
+      if (i.seq) return [];
       // The size must match too, or a price for 100 g could answer a request for 1 kg.
       const hits = list.filter((p) => (!i.packSize || same(p.packSize, i.packSize))
         && (i.sku ? p.skuKey === skuKey(i.sku) && (!i.brand || !p.brandKey || p.brandKey === supplierKey(i.brand)) : kind ? isListed(kind, p) : false));
@@ -495,9 +514,12 @@ export function createMarket(deps: Deps) {
   }
   function sellerView(r: QuoteRequest, i: Invite, orders: MarketOrder[], files: (orderId: number) => StoredFile[]) {
     const live = orders.find((o) => !NOT_LIVE.includes(o.status));
+    const won = orders.filter((o) => ![...NOT_LIVE, 'with_office'].includes(o.status)).flatMap((o) => o.itemIds);
+    // Sequences the lab hid open with its order. Everybody else loses sight of them once the request ends.
+    const sees = (x: RequestItem) => won.includes(x.id) || (!x.seq?.hidden && r.status === 'open' && i.status !== 'declined');
     return {
       code: r.code, sellerName: i.sellerName, isMaker: i.distributorId === 0, contact: r.contact, country: r.country, city: r.city, neededBy: r.neededBy, replyBy: r.replyBy, note: r.note,
-      items: r.items.filter((x) => i.itemIds.includes(x.id)).map(({ knownPriceUsd: _p, ...x }) => ({ ...x, storage: x.temperature === 'unknown' ? '' : TEMPERATURE_LABELS[x.temperature as Temperature] })),
+      items: r.items.filter((x) => i.itemIds.includes(x.id)).map(({ knownPriceUsd: _p, ...x }) => ({ ...x, ...(x.seq && !sees(x as RequestItem) ? { seq: hide(x.seq), productName: noBases(x.productName), note: noBases(x.note) } : {}), storage: x.temperature === 'unknown' ? '' : TEMPERATURE_LABELS[x.temperature as Temperature] })),
       quote: i.quote, declineReason: i.declineReason, canQuote: r.status === 'open' && !live,
       orders: orders.filter((o) => o.status !== 'with_office').map(({ userId: _u, distributorId: _d, chased: _c, ...o }) => ({ ...o, files: files(o.id) })),
     };
@@ -908,7 +930,8 @@ export function createMarket(deps: Deps) {
         if (theirs.some((o) => ['accepted', 'dispatched'].includes(o.status) && o.promisedOn < on())) todo.push('Late delivery');
         if (theirs.some((o) => o.problem && o.status === 'delivered' && !o.problemSettled)) todo.push(theirs.some((o) => o.claim && !o.problemSettled && (o.claim.fixBy < on() || (!o.problemReply && o.claim.answerBy < on()))) ? 'Promise broken: the seller is late to put a problem right' : 'Problem to settle');
         return {
-          ...r, items: r.items, verified, todo, missing: r.items.filter((i) => !reached.has(i.id)).map((i) => i.productName),
+          // Staff match sellers from the kind and size. They do not need the sequences.
+          ...r, items: r.items.map((i) => (i.seq ? { ...i, seq: hide(i.seq), productName: noBases(i.productName), note: noBases(i.note) } : i)), verified, todo, missing: r.items.filter((i) => !reached.has(i.id)).map((i) => i.productName),
           invites: mine.map(({ history: _h, quote, ...i }) => {
             const d = byId.get(i.distributorId);
             const waiting = ['queued', 'sent', 'viewed'].includes(i.status);
@@ -1065,6 +1088,7 @@ export function createMarket(deps: Deps) {
   }
 
   return {
+    showSequences,
     shelf, staffShelf, addShelfItem, hideShelfItem, showShelfItem: async (id: number) => { await store.remove('shelf', { id }); forgetOffers(); },
     plan, searchPrices, createRequest, listMine, askMore, tick, join, portal, savePartner, claimBrand, savePrices, sendPortalLink, openInvite, declineInvite, placeOrder, labOrder, overview, saveDistributor, setStatus, staffInvite, reorder, setReminder, terms, acceptPromise, recordPlan, labFile,
     staffBrand: (id: number, body: Raw) => addBrand(id, body, 'staff'), staffFile: (id: number) => openFile(id, async () => true),

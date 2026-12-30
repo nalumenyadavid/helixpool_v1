@@ -1,4 +1,5 @@
 import type { RequestItem } from '../lib/market';
+import { detailsFrom, detectKind, type SeqDetails } from '../lib/sequence';
 import type { FileContent } from '../components/market/Parts';
 import type { LabRequests, MarketPlan, PortalView, PriceHit, SellerView, Shelf, Terms } from '../lib/marketService';
 import { api } from './apiService';
@@ -9,13 +10,21 @@ export interface QuoteDraft {
   alternativesOk: boolean; note: string; knownPriceUsd: string;
   /** Set when it was picked from the marketplace. */
   catalogueId?: string;
+  /** Not set: we decide from the name. Null: the lab said it is an ordinary product. */
+  seq?: SeqDetails | null;
+}
+/** The sequence form of an item: what the lab filled in, or an empty one when the name looks like a sequence order. */
+export function detailsOf(line: { productName: string; note: string; seq?: SeqDetails | null; sku?: string }): SeqDetails | null {
+  if (line.seq !== undefined) return line.seq;
+  const kind = detectKind(line.productName, line.note);
+  return kind ? detailsFrom(kind, line.productName) : null;
 }
 let nextKey = 0;
 export const newDraft = (patch: Partial<QuoteDraft> = {}): QuoteDraft => ({
   key: `${Date.now()}-${(nextKey += 1)}`, productName: '', brand: '', sku: '', packSize: '', quantity: '1', temperature: 'unknown', alternativesOk: false, note: '', knownPriceUsd: '', ...patch,
 });
 export const draftAgain = (i: RequestItem) => newDraft({
-  productName: i.productName, brand: i.brand, sku: i.sku, packSize: i.packSize, quantity: String(i.quantity), temperature: i.temperature, alternativesOk: i.alternativesOk, note: i.note, catalogueId: i.catalogueId,
+  productName: i.productName, brand: i.brand, sku: i.sku, packSize: i.packSize, quantity: String(i.quantity), temperature: i.temperature, alternativesOk: i.alternativesOk, note: i.note, catalogueId: i.catalogueId, seq: i.seq ?? null,
 });
 
 type Body = Record<string, unknown>;
@@ -26,6 +35,7 @@ export const marketApi = {
   mine: () => api<LabRequests>('GET', '/market/requests'),
   send: (body: Body) => api<{ id: number; code: string; waitingForContact: boolean }>('POST', '/market/requests', body),
   ask: (id: number, distributorIds: number[]) => api('POST', `/market/requests/${id}/ask`, { distributorIds }),
+  showSequences: (id: number, hidden: boolean) => api('POST', `/market/requests/${id}/sequences`, { hidden }),
   close: (id: number) => api('POST', `/market/requests/${id}/close`, {}),
   order: (id: number, body: Body) => api<{ id: number; code: string }>('POST', `/market/requests/${id}/orders`, body),
   typeQuote: (inviteId: number, quote: Body) => api('POST', `/market/invites/${inviteId}/quote`, { quote }),

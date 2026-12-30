@@ -44,6 +44,9 @@ const by = (key: keyof typeof AUTHORITY) => ({ authority: AUTHORITY[key][0], web
 
 const SYNTHETIC = /\b(?:primers?|oligos?|oligonucleotides?|gblocks?|gene (?:fragments?|inserts?|synthesis)|synthetic (?:gene|dna)s?|dna fragments?|probes?)\b/i;
 
+/** Research material that is, or carries, something that can grow. */
+const LIVING = /\b(?:plasmids?|phagemids?|vectors?|(?:bacterio)?phages?|cell lines?|bacterial strains?|vir(?:us|al) stock|live virus|competent)\b/i;
+
 const RULES: Rule[] = [
   {
     id: 'nda-diagnostic', title: 'NDA import licence and verification certificate', ...by('nda'), level: 'required', confirmed: true,
@@ -65,9 +68,9 @@ const RULES: Rule[] = [
   },
   {
     id: 'plasmid', title: 'UNCST clearance and transfer agreement', ...by('uncst'), level: 'required', confirmed: false,
-    why: 'Plasmids, vectors, strains and cell lines are biological research material.',
+    why: 'Plasmids, vectors, phages, strains and cell lines are biological research material.',
     todo: 'Send the UNCST research clearance and the material transfer agreement. Ask UNCST if biosafety approval is also needed.',
-    applies: ({ text }) => /\b(?:plasmids?|vectors?|cell lines?|bacterial strains?|vir(?:us|al) stock|live virus|competent)\b/i.test(text),
+    applies: ({ text }) => LIVING.test(text) && !/\b(?:kits?|mini-?prep|midi-?prep|maxi-?prep|ligase|polymerase|kinase|lysozyme)\b/i.test(text),
   },
   {
     id: 'animal', title: 'MAAIF import permit for animal products', ...by('maaif'), level: 'required', confirmed: false,
@@ -115,7 +118,7 @@ export function permitsFor(item: { productName: string; endUse: EndUse; hazard: 
 /** The sentence customs should see for a line. Only says "synthetic, non-living" where that is true. */
 export function invoiceStatement(productName: string, endUse: EndUse): string {
   const use = { research: 'For research use only.', teaching: 'For teaching use only.', diagnostic: 'For diagnostic use.', resale: 'For resale.', unknown: '' }[endUse];
-  return [SYNTHETIC.test(productName) && 'Synthetic oligonucleotides or DNA, non-infectious, non-living.', use].filter(Boolean).join(' ');
+  return [SYNTHETIC.test(productName) && !LIVING.test(productName) && 'Synthetic oligonucleotides or DNA, non-infectious, non-living.', use].filter(Boolean).join(' ');
 }
 
 /** UNBS pre-export check. Threshold and fees from the Bureau Veritas Uganda datasheet, revision 11.3. */

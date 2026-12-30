@@ -10,6 +10,7 @@ import { cardClass, ConfirmButton, Field, inputClass, Notice, primaryClass, quie
 import { emptyLine } from '../pooledpay/OrderView';
 import { FileField, FileList, PromiseDetails, Record as SellerRecord, type FilePick } from './Parts';
 import { PaperDialog, type Paper } from './Papers';
+import { SequenceView } from '../SequenceForm';
 import { QuoteForm } from './QuoteForm';
 
 type Invite = LabRequest['invites'][number];
@@ -105,6 +106,7 @@ function Request({ r, rate, reminders, startOpen, reload, onAgain, onPool }: { r
             </div>
           )}
           {r.invites.filter((i) => i.status === 'declined').map((i) => <p key={i.id} className="text-sm">{i.sellerName} cannot quote: {i.declineReason}{i.referral && `. They suggest: ${i.referral}`}</p>)}
+          {r.items.some((i) => i.seq) && <Sequences r={r} busy={busy} run={run} />}
           {messages}
           <div className="flex flex-wrap gap-2 border-t border-slate-200 pt-4">
             {quoted > 0 && <button type="button" className={secondaryClass} onClick={() => setPaper({ kind: 'comparison' })}>Comparison sheet</button>}
@@ -214,11 +216,34 @@ function MoreSellers({ r, busy, run }: { r: LabRequest; busy: boolean; run: Run 
   return <>{more.map((o) => <button key={o.distributorId} type="button" disabled={busy} className={secondaryClass} onClick={() => void run(async () => { await marketApi.ask(r.id, [o.distributorId]); setMore(null); }, `${o.name} was asked too.`)}>Ask {o.name}</button>)}</>;
 }
 
+/** What the lab sent for items made to a sequence, and who can see it. */
+function Sequences({ r, busy, run }: { r: LabRequest; busy: boolean; run: Run }) {
+  const made = r.items.filter((i) => i.seq);
+  const has = made.some((i) => i.seq!.seqs.length > 0);
+  const hidden = made.some((i) => i.seq!.hidden);
+  return (
+    <details className="text-sm">
+      <summary className="min-h-11 flex items-center cursor-pointer font-medium underline underline-offset-4">Your sequences and options</summary>
+      <div className="space-y-4 pt-2">
+        {made.map((i) => <div key={i.id}><h3 className="font-semibold">{i.quantity} × {i.productName}</h3><SequenceView d={i.seq!} name={`${r.code}-${i.id}`} /></div>)}
+        {has && r.status === 'open' && (
+          <div className="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-3">
+            <p className="flex-1 min-w-56">{hidden ? 'Sellers see only the number, length and GC until you order from them.' : 'The sellers you asked can see these sequences.'}</p>
+            {hidden
+              ? <ConfirmButton label="Show them to the sellers" confirmLabel="Yes, show my sequences" tone="go" disabled={busy} onConfirm={() => void run(() => marketApi.showSequences(r.id, false), 'The sellers you asked can now see the sequences.')} />
+              : <button type="button" disabled={busy} className={secondaryClass} onClick={() => void run(() => marketApi.showSequences(r.id, true), 'Hidden until you order. A seller that already opened them may have a copy.')}>Hide them until I order</button>}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
 /** The weekly shared order as one more way to buy the same list. */
 function PoolOption({ r, onPool }: { r: LabRequest; onPool: (lines: DraftLine[]) => void }) {
   const [estimate, setEstimate] = useState<BasketEstimate | null>(null);
   const { busy, run, messages } = useAction();
-  const lines = r.items.filter((i) => i.brand).map((i) => emptyLine({ supplierName: i.brand, productName: [i.productName, i.packSize].filter(Boolean).join(', '), sku: i.sku, quantity: String(i.quantity), unitPriceUsd: i.knownPriceUsd === null ? '' : String(i.knownPriceUsd), temperature: i.temperature, endUse: i.endUse, note: i.note }));
+  const lines = r.items.filter((i) => i.brand).map((i) => emptyLine({ supplierName: i.brand, productName: [i.productName, i.packSize].filter(Boolean).join(', '), sku: i.sku, quantity: String(i.quantity), unitPriceUsd: i.knownPriceUsd === null ? '' : String(i.knownPriceUsd), temperature: i.temperature, endUse: i.endUse, note: i.note, seq: i.seq ?? null }));
   if (lines.length === 0) return null;
   const left = r.items.filter((i) => !i.brand).map((i) => i.productName);
   const noPrice = lines.some((l) => !l.unitPriceUsd);

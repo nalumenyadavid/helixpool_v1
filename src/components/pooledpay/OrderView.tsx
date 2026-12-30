@@ -2,6 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Trash2, Upload } from 'lucide-react';
 import type { BasketEstimate } from '../../lib/basket';
 import { parseList } from '../../lib/parseList';
+import { nameFor, seqProblems, takeSequences } from '../../lib/sequence';
+import { detailsOf } from '../../services/marketApi';
+import { KindPicker, lifted, SequenceForm } from '../SequenceForm';
 import { closingTime, count, matchesSearch, timeLeft, usd } from '../../lib/poolFormatting';
 import { HAZARD_LABELS, HAZARDS, TEMPERATURE_LABELS, TEMPERATURES } from '../../lib/poolingEngine';
 import { readFile } from '../../lib/receiptUpload';
@@ -17,7 +20,8 @@ export const emptyLine = (patch: Partial<DraftLine> = {}): DraftLine => ({
 });
 
 // The basket survives a refresh or a lost connection. It holds products only, no personal details.
-const SAVED = 'helixpool-basket';
+// Sequences are taken out of it at sign-out.
+export const SAVED = 'helixpool-basket';
 function savedLines(): DraftLine[] {
   try {
     const saved = JSON.parse(localStorage.getItem(SAVED) ?? '[]') as DraftLine[];
@@ -50,7 +54,7 @@ export function OrderView({ listing, incoming, user, onSignIn, onOrdered, onUser
   useEffect(() => { if (incoming.length) setLines((old) => [...old, ...incoming.filter((l) => !old.some((o) => o.key === l.key))]); }, [incoming]);
 
   const ready = lines.filter((l) => l.productName.trim());
-  const question = JSON.stringify(ready.map(({ key: _key, note: _note, ...rest }) => rest));
+  const question = JSON.stringify(ready.map(({ key: _key, note: _note, ...rest }) => { const seq = detailsOf({ ...rest, note: '' }); return { ...rest, seq: seq && { ...seq, seqs: [] } }; }));
   useEffect(() => {
     if (question === '[]') { setEstimate(null); return; }
     let current = true;
@@ -72,13 +76,14 @@ export function OrderView({ listing, incoming, user, onSignIn, onOrdered, onUser
     e.preventDefault();
     if (!user) { onSignIn(); return; }
     void run(async () => {
-      await apiService.pools.order({ lines: ready, deliveryCity: city, maxFreightUsd: limit });
+      await apiService.pools.order({ lines: ready.map((l) => ({ ...l, seq: detailsOf(l) })), deliveryCity: city, maxFreightUsd: limit });
       setLines([]);
       const { user: fresh } = await apiService.auth.me();
       if (fresh) onUser(fresh);
       onOrdered();
     });
   };
+  const open = lines.filter((l) => { const seq = detailsOf(l); return seq && seqProblems(seq).length > 0; }).length;
   const uses = new Set(lines.map((l) => l.endUse));
 
   return (
@@ -152,7 +157,8 @@ export function OrderView({ listing, incoming, user, onSignIn, onOrdered, onUser
                 </Field>
               </div>
               {messages}
-              <button type="submit" disabled={busy} className={`${primaryClass} w-full sm:w-auto`}>{busy ? 'Sending...' : user ? 'Add to this week’s order' : 'Sign in and add to this week’s order'}</button>
+              <button type="submit" disabled={busy || open > 0} className={`${primaryClass} w-full sm:w-auto`}>{busy ? 'Sending...' : user ? 'Add to this week’s order' : 'Sign in and add to this week’s order'}</button>
+              {open > 0 && <p className="text-sm text-slate-700">Fill in the missing sequence details above first.</p>}
               <p className="text-sm text-slate-600">You can still change or remove items until the order closes.</p>
             </div>
           </form>
@@ -167,9 +173,13 @@ export function OrderView({ listing, incoming, user, onSignIn, onOrdered, onUser
 function AddItems({ listing, names, signedIn, onAdd }: { listing: PoolListing; names: string[]; signedIn: boolean; onAdd: (lines: DraftLine[]) => void }) {
   const [text, setText] = useState('');
   const { busy, run, messages, setError } = useAction();
-  const fromText = (raw: string) => parseList(raw, names).map((l) => emptyLine({
-    productName: l.productName, sku: l.sku, quantity: String(l.quantity), unitPriceUsd: l.unitPriceUsd, supplierName: l.supplierName,
-  }));
+  const fromText = (raw: string) => {
+    const { rest, found } = takeSequences(raw);
+    return [
+      ...parseList(rest, names).map((l) => { const d = emptyLine({ productName: l.productName, sku: l.sku, quantity: String(l.quantity), unitPriceUsd: l.unitPriceUsd, supplierName: l.supplierName }); return { ...d, ...lifted(d) }; }),
+      ...found.map((seq) => emptyLine({ productName: nameFor(seq.kind), seq })),
+    ];
+  };
 
   const readChosen = async (file: File) => {
     if (/\.(csv|txt)$/i.test(file.name)) {
@@ -232,18 +242,23 @@ function LineCard({ line, info, onChange, onRemove }: {
   );
   const required = info?.permits.filter((p) => p.level === 'required') ?? [];
   const carry = info?.permits.filter((p) => p.level === 'carry') ?? [];
+  const seq = detailsOf(line);
+  const missing = seq ? seqProblems(seq) : [];
   const waiting = info?.packageLabel === 'Waiting for a storage check';
   return (
     <li className={`${cardClass} space-y-3`}>
       <div className="grid grid-cols-2 sm:grid-cols-12 gap-3">
-        <Field label="Product, with pack size" className="col-span-2 sm:col-span-5"><input required value={line.productName} onChange={(e) => onChange({ productName: e.target.value })} className={inputClass} /></Field>
+        <Field label="Product, with pack size" className="col-span-2 sm:col-span-5"><input required value={line.productName} onChange={(e) => onChange({ productName: e.target.value })} onBlur={() => { const moved = lifted(line); if (moved) onChange(moved); }} className={inputClass} /></Field>
         <Field label="Supplier" className="col-span-2 sm:col-span-3">
           <input required list="suppliers" value={line.supplierName} onChange={(e) => onChange({ supplierName: e.target.value })} className={inputClass} />
         </Field>
-        <Field label="Quantity" className="sm:col-span-2">{input('quantity', { type: 'number', min: 1, step: 1, required: true, inputMode: 'numeric' })}</Field>
-        <Field label="Price each (USD)" className="sm:col-span-2">{input('unitPriceUsd', { type: 'number', min: 0, step: 'any', inputMode: 'decimal', placeholder: 'If known' })}</Field>
+        <Field label={seq ? 'How many sets' : 'Quantity'} className="sm:col-span-2">{input('quantity', { type: 'number', min: 1, step: 1, required: true, inputMode: 'numeric' })}</Field>
+        <Field label={seq ? 'Price per set (USD)' : 'Price each (USD)'} className="sm:col-span-2">{input('unitPriceUsd', { type: 'number', min: 0, step: 'any', inputMode: 'decimal', placeholder: 'If known' })}</Field>
       </div>
 
+      {seq && <KindPicker value={seq} guessed={line.seq === undefined} onChange={(d) => onChange({ seq: d })} />}
+      {seq && <SequenceForm pool value={seq} onChange={(d) => onChange({ seq: d })} />}
+      {missing.length > 0 && <p className="text-sm text-amber-900">Still needed: {missing.join('; ')}.</p>}
       {info && !info.supplierOpen && <Notice kind="warn">We are not ordering from {info.supplierName} yet. Contact us and we will add your vote for it.</Notice>}
       {info && (
         <div className="text-sm text-slate-700 space-y-1">
@@ -261,7 +276,7 @@ function LineCard({ line, info, onChange, onRemove }: {
 
       <div className="flex items-start justify-between gap-3">
         <details className="flex-1 text-sm">
-          <summary className="min-h-11 flex items-center cursor-pointer font-medium underline underline-offset-4">Catalogue number, storage and more</summary>
+          <summary className="min-h-11 flex items-center cursor-pointer font-medium underline underline-offset-4">Catalogue number, storage, sequences and more</summary>
           <div className="grid sm:grid-cols-2 gap-3 pt-2">
             <Field label="Catalogue number">{input('sku')}</Field>
             <Field label="What it is for">
@@ -283,6 +298,7 @@ function LineCard({ line, info, onChange, onRemove }: {
               </div>
             </fieldset>
             <Field label="Note for our team" className="sm:col-span-2">{input('note')}</Field>
+            {!seq && <KindPicker value={null} guessed={false} onChange={(d) => onChange({ seq: d })} />}
           </div>
         </details>
         <button type="button" onClick={onRemove} aria-label={`Remove ${line.productName || 'this item'}`} className="size-11 inline-flex items-center justify-center rounded-lg text-slate-600 hover:text-red-800 hover:bg-red-50"><Trash2 className="size-5" /></button>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import type { SupplierReply } from '../lib/supplierOrder';
 import { count } from '../lib/poolFormatting';
 import { apiService, type SupplierLinkView } from '../services/apiService';
+import { PoolDetails } from './SequenceForm';
 import { cardClass, Field, inputClass, Notice, primaryClass, useAction } from './ui';
 
 /** What a supplier opens from our email: one order to confirm, no account, and no bank details asked. */
@@ -59,9 +60,10 @@ function Order({ view, token, reload }: { view: SupplierLinkView; token: string;
                   <h2 className="text-base font-semibold">{l.quantity} × {l.productName} {l.sku && <span className="font-normal text-slate-600">{l.sku}</span>}</h2>
                   <p>{l.box}. Storage: {l.storage}. Hazard: {l.hazard}. Label it {l.ref}.</p>
                   <p className="text-slate-600">End user: {l.endUser}. Use: {l.endUse}.{l.statement && ` Invoice wording: "${l.statement}"`}</p>
+                  {l.details && <PoolDetails text={l.details} name={`${order.orderNo}-${l.ref}`} />}
                 </div>
                 <div className="grid sm:grid-cols-3 gap-3 items-end">
-                  <Field label="Price each (USD)"><input type="number" min={0} step="any" inputMode="decimal" required={lines[l.id].inStock} disabled={!lines[l.id].inStock} value={lines[l.id].unitPriceUsd} onChange={(e) => set(l.id, { unitPriceUsd: e.target.value })} className={inputClass} /></Field>
+                  <Field label={l.details ? 'Price of one set (USD)' : 'Price each (USD)'}><input type="number" min={0} step="any" inputMode="decimal" required={lines[l.id].inStock} disabled={!lines[l.id].inStock} value={lines[l.id].unitPriceUsd} onChange={(e) => set(l.id, { unitPriceUsd: e.target.value })} className={inputClass} /></Field>
                   <Field label="Your customs (HS) code"><input value={lines[l.id].hsCode} placeholder={l.hsCode && `We suggest ${l.hsCode}`} onChange={(e) => set(l.id, { hsCode: e.target.value })} className={inputClass} /></Field>
                   <label className="flex items-center gap-3 min-h-11 text-sm"><input type="checkbox" checked={!lines[l.id].inStock} onChange={(e) => set(l.id, { inStock: !e.target.checked })} className="size-6 accent-emerald-700" />We cannot supply this</label>
                 </div>

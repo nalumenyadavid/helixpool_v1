@@ -8,13 +8,14 @@ import { AccountView } from './pooledpay/AccountView';
 import { AuthView } from './pooledpay/AuthView';
 import { HelpView } from './pooledpay/HelpView';
 import { MyOrdersView } from './pooledpay/MyOrdersView';
-import { OrderView } from './pooledpay/OrderView';
+import { OrderView, SAVED as BASKET } from './pooledpay/OrderView';
 import { Notice, primaryClass, secondaryClass } from './ui';
 
 type Tab = 'market' | 'quotes' | 'requests' | 'order' | 'orders' | 'help' | 'account' | 'signin';
 const NAV: Array<[Tab, string]> = [['market', 'Marketplace'], ['quotes', 'My list'], ['requests', 'My requests'], ['order', 'Weekly pool'], ['help', 'Help']];
 
 // The list survives a refresh or a lost connection. It holds products only, no personal details.
+// Sequences are taken out at sign-out, because lab computers are often shared.
 const SAVED = 'helixpool-quote-list';
 function savedList(): QuoteDraft[] {
   try {
@@ -64,6 +65,12 @@ export function PooledPayWorkspace() {
   const signOut = async () => {
     await apiService.auth.logout().catch(() => undefined);
     setUser(null);
+    setList((old) => old.filter((l) => !l.seq?.seqs.length));
+    try {
+      const basket = JSON.parse(localStorage.getItem(BASKET) ?? '[]') as DraftLine[];
+      localStorage.setItem(BASKET, JSON.stringify(basket.filter((l) => !l.seq?.seqs.length)));
+    } catch { /* nothing was saved */ }
+    setIncoming([]);
     go('market');
   };
 

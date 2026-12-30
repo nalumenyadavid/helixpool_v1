@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
 import { addDays, CURRENCIES, money, today, totals, type Currency, type Quote, type RequestItem } from '../../lib/market';
 import type { SellerView } from '../../lib/marketService';
+import { SequenceView } from '../SequenceForm';
 import { PromiseForm } from './Parts';
 import { cardClass, Field, inputClass, Notice, primaryClass, useAction } from '../ui';
 
-type Item = Pick<RequestItem, 'id' | 'productName' | 'brand' | 'sku' | 'packSize' | 'quantity' | 'alternativesOk' | 'note'> & { storage?: string };
+type Item = Pick<RequestItem, 'id' | 'productName' | 'brand' | 'sku' | 'packSize' | 'quantity' | 'alternativesOk' | 'note' | 'seq'> & { storage?: string };
 interface Line { price: string; cannot: boolean; differs: boolean; offered: string; sku: string }
 
 /** One quote for one request. Used by the seller, and by a lab or staff copying a quote that came by email. */
@@ -49,11 +50,12 @@ export function QuoteForm({ items, quote, onSend, label, suggest, promise }: {
               <div className="text-sm">
                 <h3 className="text-base font-semibold">{i.quantity} × {i.productName}</h3>
                 <p className="text-slate-700">{[i.packSize, i.brand, i.sku && `cat. no. ${i.sku}`, i.storage].filter(Boolean).join(', ')}</p>
-                {i.alternativesOk && <p className="text-slate-700">The lab accepts an equivalent.</p>}
+                {i.alternativesOk && !i.seq && <p className="text-slate-700">The lab accepts an equivalent.</p>}
                 {i.note && <p className="text-slate-700">{i.note}</p>}
               </div>
+              {i.seq && <SequenceView d={i.seq} name={`${i.productName}-${i.id}`} hiddenNote="The lab keeps the sequences private until it orders. If you cannot price without them, ask the lab to show them." />}
               <div className="flex flex-wrap items-end gap-x-6 gap-y-3">
-                <Field label={`Price for one (${form.currency})`} className="w-full sm:w-44"><input type="number" min={0} step="any" inputMode="decimal" required={!l.cannot} disabled={l.cannot} value={l.cannot ? '' : l.price} onChange={(e) => setLine(i.id, { price: e.target.value })} className={inputClass} /></Field>
+                <Field label={i.seq && (i.seq.facts ?? i.seq.seqs).length > 1 ? `Price for all ${(i.seq.facts ?? i.seq.seqs).length} sequences (${form.currency})` : `Price for one (${form.currency})`} className="w-full sm:w-44"><input type="number" min={0} step="any" inputMode="decimal" required={!l.cannot} disabled={l.cannot} value={l.cannot ? '' : l.price} onChange={(e) => setLine(i.id, { price: e.target.value })} className={inputClass} /></Field>
                 <label className="flex items-center gap-3 min-h-11 text-sm"><input type="checkbox" checked={l.cannot} onChange={(e) => setLine(i.id, { cannot: e.target.checked })} className="size-6 accent-emerald-700" />Cannot supply</label>
                 {!l.cannot && <label className="flex items-center gap-3 min-h-11 text-sm"><input type="checkbox" checked={l.differs} onChange={(e) => setLine(i.id, { differs: e.target.checked })} className="size-6 accent-emerald-700" />Different brand, size or product</label>}
               </div>

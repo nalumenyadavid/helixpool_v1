@@ -12,6 +12,7 @@ import {
   type IssueData, type IssueKind, type ItemData, type MemberData, type PoolData, type PoolView, type ReceiptData, type SupplierData,
 } from '../src/lib/poolView';
 import { stageMessage } from '../src/lib/stageMessages';
+import { forPool } from '../src/lib/sequence';
 import { findSupplier, supplierKey } from '../src/lib/supplierMatching';
 import { cleanReply, demandSummary, supplierOrderView, type SupplierReply } from '../src/lib/supplierOrder';
 import type { AuthUserDto } from '../src/services/apiService';
@@ -114,6 +115,7 @@ function marketRoute(method: string, path: string, b: Row): Promise<unknown> {
   const open: Record<string, () => Promise<unknown>> = {
     'POST /market/shelf': () => market.shelf(b), 'POST /market/plan': () => market.plan(b), 'POST /market/prices/search': () => market.searchPrices(b), 'GET /market/requests': () => market.listMine(me()), 'POST /market/requests': () => market.createRequest(me(), b),
     'POST /market/requests/#/ask': () => market.askMore(me(), n, b), 'POST /market/requests/#/close': () => market.closeRequest(me(), n), 'POST /market/requests/#/orders': () => market.placeOrder(me(), n, b),
+    'POST /market/requests/#/sequences': () => market.showSequences(me(), n, b),
     'POST /market/invites/#/quote': () => market.labQuote(me(), n, b.quote), 'POST /market/orders/#': () => market.labOrder(me(), n, b),
     'POST /market/seller/open': () => market.openInvite(b.token), 'POST /market/seller/quote': () => market.answerInvite(b.token, b.quote), 'POST /market/seller/decline': () => market.declineInvite(b.token, b), 'POST /market/seller/order': () => market.sellerOrder(b.token, b.orderId, b),
     'POST /market/orders/#/again': () => market.reorder(me(), n, b), 'POST /market/orders/#/reminder': () => market.setReminder(me(), n, b), 'GET /market/files/#': () => market.labFile(me(), n), 'GET /market/terms': () => market.terms(),
@@ -348,11 +350,12 @@ const quantityOf = (b: Row) => {
   return n !== null && Number.isInteger(n) ? n : fail(400, 'Enter a whole number for the quantity.');
 };
 const dimsOf = (d: Row | undefined) => (d && d.l && d.w && d.h ? { l: Number(d.l), w: Number(d.w), h: Number(d.h) } : null);
-const basketLine = (b: Row): BasketLine => ({
-  supplierName: str(b, 'supplierName'), productName: str(b, 'productName'), sku: str(b, 'sku'), quantity: quantityOf(b),
+const basketLine = (b: Row, draft = false): BasketLine => ({
+  supplierName: str(b, 'supplierName'), sku: str(b, 'sku'), quantity: quantityOf(b),
   unitPriceUsd: num(b.unitPriceUsd, 0, 1e6, 'Enter a valid price in USD.'), unitWeightG: num(b.unitWeightG, 1, 1e6, 'Weight must be between 1 g and 1,000 kg.'),
-  dims: dimsOf(b.dims), temperature: b.temperature || 'unknown', hazard: b.hazard || 'unknown', endUse: b.endUse || 'unknown', note: str(b, 'note'),
+  dims: dimsOf(b.dims), temperature: b.temperature || 'unknown', hazard: b.hazard || 'unknown', endUse: b.endUse || 'unknown', ...made(b, draft),
 });
+const made = (b: Row, draft: boolean) => { try { return forPool({ productName: str(b, 'productName'), note: str(b, 'note') }, b.seq, draft); } catch (err) { return fail(400, (err as Error).message); } };
 const linesOf = (b: Row) => (b.lines as Row[]).map((l) => {
   const line = basketLine(l);
   if (!line.supplierName) fail(400, 'Choose the supplier for every item.');
