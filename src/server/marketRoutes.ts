@@ -51,6 +51,8 @@ export function createMarketRouters(ready: () => Promise<void>, requireStaff: Re
   open.post('/orders/:id/again', requireJwtUser, handle((req, body) => market.reorder(req.authUser!, idFrom(req), body)));
   open.post('/orders/:id/reminder', requireJwtUser, handle((req, body) => market.setReminder(req.authUser!, idFrom(req), body)));
   open.get('/files/:id', requireJwtUser, handle((req) => market.labFile(req.authUser!, idFrom(req))));
+  open.get('/approvals', requireJwtUser, handle((req) => market.myApprovals(req.authUser!)));
+  open.post('/approvals', requireJwtUser, handle((req, body) => market.applyApproval(req.authUser!, body)));
   open.get('/terms', handle(() => market.terms()));
   open.post('/orders/:id', requireJwtUser, handle((req, body) => market.labOrder(req.authUser!, idFrom(req), body)));
 
@@ -65,6 +67,8 @@ export function createMarketRouters(ready: () => Promise<void>, requireStaff: Re
   open.post('/partner/promise', seller((b) => market.acceptPromise(token(b), b)));
   open.post('/partner/open', seller((b) => market.portal(token(b))));
   open.post('/partner/save', seller((b) => market.savePartner(token(b), b)));
+  open.post('/partner/approvals', seller((b) => market.partnerApprovals(token(b))));
+  open.post('/partner/approval', seller((b) => market.claimApproval(token(b), b)));
   open.post('/partner/brand', seller((b) => market.claimBrand(token(b), b)));
   open.post('/partner/prices', seller((b) => market.savePrices(token(b), b)));
   open.post('/partner/join', handle(async (req, body) => { await limit(`join:${ipOf(req)}`, 10, 60); return market.join(body); }));
@@ -96,6 +100,8 @@ export function createMarketRouters(ready: () => Promise<void>, requireStaff: Re
   staff.post('/distributors/:id/link', handle((req, body) => market.portalLink(idFrom(req), body.renew === true)));
   staff.post('/distributors/:id/plan', handle((req) => market.recordPlan(idFrom(req))));
   staff.get('/files/:id', handle((req) => market.staffFile(idFrom(req))));
+  staff.post('/approvals/:id', handle((req, body) => market.checkApproval(idFrom(req), body)));
+  staff.post('/requests/:id/clear', handle((req, body) => market.clearRequest(idFrom(req), body)));
   staff.post('/brands/:id', handle((req, body) => market.checkBrand(idFrom(req), body)));
   return { open, staff };
 }

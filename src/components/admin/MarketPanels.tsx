@@ -19,6 +19,63 @@ const useOverview = (call: AdminCall) => {
   return { ...loaded, ...useAction(loaded.reload) };
 };
 
+/** Nothing dangerous has gone out yet. Staff read the item, then release it or stop it. */
+function HeldRequest({ r, call, busy, run }: { r: Request; call: AdminCall; busy: boolean; run: Run }) {
+  const [why, setWhy] = useState('');
+  return (
+    <div className="border border-amber-300 bg-amber-50 rounded-lg p-3 space-y-2">
+      <p><strong>Held:</strong> {r.heldReason}</p>
+      <p className="text-slate-700">Read the items and the lab’s approvals before you send it. {r.contact.institution}.</p>
+      <div className="flex flex-wrap items-end gap-2">
+        <button type="button" disabled={busy} className={secondaryClass} onClick={() => void run(() => call('POST', `/market/requests/${r.id}/clear`, { action: 'send' }), 'Sent to the sellers.')}>I checked it. Send it</button>
+        <Field label="Why we cannot send it" className="grow max-w-md"><input value={why} onChange={(e) => setWhy(e.target.value)} className={inputClass} /></Field>
+        <ConfirmButton label="Stop this request" confirmLabel="Stop it and tell the lab" disabled={busy || why.trim() === ''} className={quietClass} onConfirm={() => void run(() => call('POST', `/market/requests/${r.id}/clear`, { action: 'stop', note: why }), 'The lab has been told.')} />
+      </div>
+    </div>
+  );
+}
+
+/** Papers labs and sellers hold for controlled material. Staff look at the file itself, then record it. */
+export function ApprovalsPanel({ call }: { call: AdminCall }) {
+  const { data, waiting, busy, run, messages } = useOverview(call);
+  const [ends, setEnds] = useState<Record<number, string>>({});
+  const [why, setWhy] = useState<Record<number, string>>({});
+  if (!data) return waiting;
+  const waitingOnes = data.approvals.filter((a) => a.status === 'pending');
+  return (
+    <div className="space-y-4">
+      <div>
+        <h1 className="font-display text-xl font-bold">Approvals for controlled material</h1>
+        <p className="text-sm text-slate-700">{waitingOnes.length ? `${count(waitingOnes.length, 'approval')} ${waitingOnes.length === 1 ? 'is' : 'are'} waiting for you.` : 'Nothing is waiting.'} Only institutions and sellers with a live approval can order or supply living and genetic material, controlled chemicals, radioactive material, or diagnostic items. Open the file and check the number with the authority before you approve it.</p>
+      </div>
+      {messages}
+      <ul className="space-y-3">
+        {data.approvals.map((a) => (
+          <li key={a.id} className={`${cardClass} space-y-2 text-sm`}>
+            <div className="flex flex-wrap justify-between gap-2">
+              <div>
+                <h2 className="text-base font-semibold">{a.who} ({a.holder === 'lab' ? 'lab' : 'seller'})</h2>
+                <p>{a.title}. {a.reference}, {a.authority}.</p>
+                <p className="text-slate-600">{a.person}, {a.role}. Sent {day(a.createdAt)}{a.expiresOn && `. Ends ${day(a.expiresOn)}`}{a.checkedOn && `. Checked ${day(a.checkedOn)}`}.</p>
+              </div>
+              <p className={a.live ? 'text-emerald-800 font-medium' : ''}>{a.live ? 'Live' : a.status === 'pending' ? 'Waiting' : a.status === 'declined' ? 'Not accepted' : 'Ended'}</p>
+            </div>
+            {a.note && <p className="text-slate-700">{a.note}</p>}
+            {a.fileId > 0 && <FileButton label="Open the approval" open={() => call<FileContent>('GET', `/market/files/${a.fileId}`)} />}
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Ends on" className="w-44"><input type="date" value={ends[a.id] ?? a.expiresOn} onChange={(e) => setEnds({ ...ends, [a.id]: e.target.value })} className={inputClass} /></Field>
+              <button type="button" disabled={busy} className={secondaryClass} onClick={() => void run(() => call('POST', `/market/approvals/${a.id}`, { action: 'approved', expiresOn: ends[a.id] ?? a.expiresOn, note: why[a.id] ?? a.note }), `${a.who} is approved.`)}>I checked it. Approve</button>
+              <Field label="Note to them" className="grow max-w-md"><input value={why[a.id] ?? ''} onChange={(e) => setWhy({ ...why, [a.id]: e.target.value })} className={inputClass} /></Field>
+              <button type="button" disabled={busy || (why[a.id] ?? '').trim() === ''} className={quietClass} onClick={() => void run(() => call('POST', `/market/approvals/${a.id}`, { action: 'declined', note: why[a.id] }), 'Noted.')}>Do not accept</button>
+              <ConfirmButton label="Remove" confirmLabel="Remove it" disabled={busy} className={quietClass} onConfirm={() => void run(() => call('POST', `/market/approvals/${a.id}`, { action: 'removed' }))} />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
 export function RequestsPanel({ call }: { call: AdminCall }) {
   const { data, waiting, busy, run, messages } = useOverview(call);
   const [all, setAll] = useState(false);
@@ -45,6 +102,7 @@ function RequestCard({ r, call, busy, run }: { r: Request; call: AdminCall; busy
         {r.status === 'closed' && <p>Closed</p>}
       </div>
       {r.todo.length > 0 && <Notice kind="warn">{r.todo.join('. ')}.{!r.verified && ' Use the Labs tab.'}{r.missing.length > 0 && ` No seller for: ${r.missing.join(', ')}.`}</Notice>}
+      {r.status === 'open' && r.heldReason && <HeldRequest r={r} call={call} busy={busy} run={run} />}
       <ul className="space-y-2">
         {r.invites.map((i) => (
           <li key={i.id} className="border border-slate-200 rounded-lg p-3 space-y-2">

@@ -73,6 +73,8 @@ export interface QuoteRequest {
   widenedAt: string;
   /** The order this list repeats, or 0. */
   repeatOf: number;
+  /** Why nothing has gone out yet: a controlled item our team must look at first. Empty once it is cleared. */
+  heldReason: string;
 }
 export type InviteStatus = 'queued' | 'sent' | 'viewed' | 'quoted' | 'declined';
 export interface Invite {

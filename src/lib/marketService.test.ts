@@ -265,3 +265,70 @@ test('an unfinished or wrong sequence order is refused, and permits follow the r
   const only = await s.m.plan({ items: [primers] });
   assert.deepEqual(only.options.map((o) => o.distributorId).sort(), [s.firms[0], s.firms[1]].sort());
 });
+
+// ---------------------------------------------------------------- controlled material
+
+const LETTER = { fileName: 'a.pdf', mimeType: 'application/pdf', contentBase64: 'JVBERi0xLjQgc2FtcGxlIGFwcHJvdmFsIGxldHRlciBmb3IgdGhlIEhlbGl4UG9vbCBkZW1vLgolJUVPRgo=' };
+const PLASMID = { productName: 'Plasmid pUC19, 10 ug', brand: 'NEB', sku: '50005', packSize: '10 ug', quantity: 1, temperature: 'frozen', endUse: 'research' };
+const papers = { kind: 'biosafety', person: 'Dr Lab', role: 'Biosafety officer', authority: 'UNCST', reference: 'B/1', letter: LETTER };
+
+test('a plasmid only goes out once the institution’s papers are recorded', async () => {
+  const { m, firms, ask } = await setup();
+  await assert.rejects(() => ask(firms, { items: [PLASMID] }), /approved institutions/);
+  await m.applyApproval(user, papers);
+  await assert.rejects(() => ask(firms, { items: [PLASMID] }), /approved institutions/); // still only waiting
+  const [waiting] = (await m.overview()).approvals;
+  await m.checkApproval(waiting.id, { action: 'approved', expiresOn: '2027-12-31' });
+  assert.equal((await m.myApprovals(user)).live.join(), 'biosafety');
+
+  // No seller holds the same approval yet, so nobody is offered and our team looks for one.
+  const p = await m.plan({ items: [PLASMID], country: 'Uganda' });
+  assert.deepEqual(p.options, []);
+  assert.deepEqual(p.blocked, [1]);
+  assert.equal(p.items[0].control.kinds.join(), 'biosafety');
+
+  const page = (await m.portalLink(firms[0], false)).url.match(/#\/partner\/(\S+)/)![1];
+  await m.claimApproval(page, { ...papers, person: 'Grace' });
+  const [sellers] = (await m.overview()).approvals.filter((a) => a.holder === 'seller');
+  await m.checkApproval(sellers.id, { action: 'approved', expiresOn: '2027-12-31' });
+  const after = await m.plan({ items: [PLASMID], country: 'Uganda' });
+  assert.deepEqual(after.options.map((o) => o.distributorId), [firms[0]]);
+  const { id } = await ask([firms[0]], { items: [PLASMID] });
+  assert.equal((await m.listMine(user)).requests.find((r) => r.id === id)!.heldReason, '');
+});
+
+test('an item that names a pathogen waits for our team, and goes out when they clear it', async () => {
+  const { m, firms, ask, sent } = await setup();
+  await m.applyApproval(user, papers);
+  const [waiting] = (await m.overview()).approvals;
+  await m.checkApproval(waiting.id, { action: 'approved', expiresOn: '2027-12-31' });
+  const page = (await m.portalLink(firms[0], false)).url.match(/#\/partner\/(\S+)/)![1];
+  await m.claimApproval(page, { ...papers, person: 'Grace' });
+  await m.checkApproval((await m.overview()).approvals.find((a) => a.holder === 'seller')!.id, { action: 'approved', expiresOn: '2027-12-31' });
+  sent();
+
+  const { id } = await ask([firms[0]], { items: [{ ...PLASMID, productName: 'Plasmid carrying a toxin gene, 10 ug' }] });
+  const held = (await m.listMine(user)).requests.find((r) => r.id === id)!;
+  assert.match(held.heldReason, /looks at it/);
+  assert.equal(sent().length, 0);
+  assert.ok((await m.overview()).requests.find((r) => r.id === id)!.todo.some((t) => t.startsWith('Held')));
+
+  await m.clearRequest(id, { action: 'send' });
+  assert.equal((await m.listMine(user)).requests.find((r) => r.id === id)!.heldReason, '');
+  assert.equal(sent().filter((x) => x.to === 'f1@x.test').length, 1);
+});
+
+test('an approval that is about to end is a message, once', async () => {
+  const { m, sent, later } = await setup();
+  await m.applyApproval(user, papers);
+  const [waiting] = (await m.overview()).approvals;
+  await m.checkApproval(waiting.id, { action: 'approved', expiresOn: '2027-01-20' });
+  await m.createRequest(user, { items: [{ productName: 'Taq', brand: 'NEB', sku: 'M0273S', packSize: '500 U', quantity: 1, temperature: 'minus20', endUse: 'research' }], city: 'Kampala', distributorIds: [], allowMore: true, reviewed: true });
+  sent();
+  await m.tick();
+  const about = sent().filter((x) => x.subject.includes('approval ends'));
+  assert.equal(about.length, 1);
+  later(24);
+  await m.tick();
+  assert.equal(sent().filter((x) => x.subject.includes('approval ends')).length, 0);
+});

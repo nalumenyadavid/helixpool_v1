@@ -1,7 +1,7 @@
 import type { RequestItem } from '../lib/market';
 import { detailsFrom, detectKind, type SeqDetails } from '../lib/sequence';
 import type { FileContent } from '../components/market/Parts';
-import type { LabRequests, MarketPlan, PortalView, PriceHit, SellerView, Shelf, Terms } from '../lib/marketService';
+import type { ApprovalsView, LabRequests, MarketPlan, PortalView, PriceHit, SellerView, Shelf, Terms } from '../lib/marketService';
 import { api } from './apiService';
 
 /** An item in the lab's list, as typed. */
@@ -33,7 +33,7 @@ export const marketApi = {
   plan: (items: Body[], country: string) => api<MarketPlan>('POST', '/market/plan', { items, country }),
   search: (query: string, country: string) => api<{ results: PriceHit[] }>('POST', '/market/prices/search', { query, country }),
   mine: () => api<LabRequests>('GET', '/market/requests'),
-  send: (body: Body) => api<{ id: number; code: string; waitingForContact: boolean }>('POST', '/market/requests', body),
+  send: (body: Body) => api<{ id: number; code: string; waitingForContact: boolean; held: string }>('POST', '/market/requests', body),
   ask: (id: number, distributorIds: number[]) => api('POST', `/market/requests/${id}/ask`, { distributorIds }),
   showSequences: (id: number, hidden: boolean) => api('POST', `/market/requests/${id}/sequences`, { hidden }),
   close: (id: number) => api('POST', `/market/requests/${id}/close`, {}),
@@ -43,6 +43,8 @@ export const marketApi = {
   remind: (orderId: number, lastsDays: number) => api('POST', `/market/orders/${orderId}/reminder`, { lastsDays }),
   file: (id: number) => api<FileContent>('GET', `/market/files/${id}`),
   terms: () => api<Terms>('GET', '/market/terms'),
+  approvals: () => api<ApprovalsView>('GET', '/market/approvals'),
+  apply: (body: Body) => api('POST', '/market/approvals', body),
   orderStep: (orderId: number, body: Body) => api('POST', `/market/orders/${orderId}`, body),
   seller: {
     file: (token: string, fileId: number) => api<FileContent>('POST', '/market/seller/file', { token, fileId }),
@@ -57,6 +59,8 @@ export const marketApi = {
     open: (token: string) => api<PortalView>('POST', '/market/partner/open', { token }),
     save: (token: string, body: Body) => api('POST', '/market/partner/save', { ...body, token }),
     brand: (token: string, body: Body) => api('POST', '/market/partner/brand', { ...body, token }),
+    approvals: (token: string) => api<ApprovalsView>('POST', '/market/partner/approvals', { token }),
+    apply: (token: string, body: Body) => api('POST', '/market/partner/approval', { ...body, token }),
     prices: (token: string, cells: string[][], currency: string) => api<{ saved: number; skipped: number }>('POST', '/market/partner/prices', { token, cells, currency }),
     join: (body: Body) => api('POST', '/market/partner/join', body),
     link: (email: string) => api('POST', '/market/partner/link', { email }),

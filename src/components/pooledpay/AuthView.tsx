@@ -44,6 +44,11 @@ export function AuthView({ onAuthenticated, onHelp }: { onAuthenticated: (user: 
               </select>
             </Field>
             {input('phone', 'WhatsApp or phone', { type: 'tel', autoComplete: 'tel' })}
+            <p className="text-sm text-slate-700">
+              Accounts are for laboratories, institutes and the people who work in them. Ordinary reagents need nothing more.
+              Material that can harm people, animals or crops, such as living and genetic material, controlled chemicals or radioactive material,
+              goes only to institutions whose own approval papers we have seen. You send those once, from your account page, and our team checks them.
+            </p>
           </>
         )}
         {input('email', 'Email', { type: 'email', autoComplete: 'email' })}

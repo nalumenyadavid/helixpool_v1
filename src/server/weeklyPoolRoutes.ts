@@ -15,6 +15,7 @@ import { messagingReady } from '../notifications/service.ts';
 import { copyToOpenOrders, requireJwtUser, type AuthedRequest } from './accounts.ts';
 import { bodyOf, idFrom, ipOf, limit, optionalNumber, PoolError, requiredText, sendError, text, type Body } from './http.ts';
 import { canReadFiles, parseOrder } from './orderParser.ts';
+import { market } from './marketRoutes.ts';
 import {
   addItems, addReceipt, adminMoveItem, adminUpdateItem, advancePool, answerSupplierLink, cancelPool, closePoolEarly,
   createSupplierLink, customerChangeItem, decideReceipt, getAdminPoolView, getPoolView, getReceiptFile, getSettings, listMyPools,
@@ -201,6 +202,7 @@ export function createWeeklyPoolRouters(ready: () => Promise<void>, requireStaff
   customer.post('/orders', requireJwtUser, handle(async (req, body) => {
     const lines = linesFrom(body);
     if (lines.some((l) => l.endUse === 'unknown')) throw new PoolError(400, 'Choose what each item is for. Customs will ask.');
+    await market.guardControlled(req.authUser!.id, lines);
     const [user] = await db.update(merchantUsers).set({
       deliveryCity: requiredText(body, 'deliveryCity', 80, 'Enter your delivery city.'),
       maxFreightUsd: optionalNumber(body, 'maxFreightUsd', 1, 100_000, 'Enter a valid transport limit in USD.'),

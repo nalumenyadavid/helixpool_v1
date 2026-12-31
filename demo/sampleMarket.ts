@@ -88,6 +88,18 @@ export async function seedMarket(m: Market, user: (id: number) => MarketUser, go
   await ask(1, [{ productName: 'Custom DNA primers', quantity: 1, temperature: 'ambient', endUse: 'research', seq: {
     kind: 'primer', hidden: true, fields: { use: 'PCR', scale: '25 nmol', purity: 'Desalted', supplied: 'Dry' }, seqs: [{ name: '27F', seq: 'AGAGTTTGATCMTGGCTCAG' }, { name: '1492R', seq: 'TACGGYTACCTTGTTACGACTT' }],
   } }], -0.2, { replyBy: day(2), distributorIds: [oligos.id] });
+  // Approvals for controlled material: Lakeview is approved, Riverside is waiting, and the oligo seller is approved
+  const letter = { fileName: 'approval.pdf', mimeType: 'application/pdf', contentBase64: 'JVBERi0xLjQgc2FtcGxlIGFwcHJvdmFsIGxldHRlciBmb3IgdGhlIEhlbGl4UG9vbCBkZW1vLgolJUVPRgo=' };
+  await m.applyApproval(user(1), { kind: 'biosafety', person: 'Dr Grace Demo', role: 'Biosafety officer', authority: 'Uganda National Council for Science and Technology (UNCST)', reference: 'UNCST/BSC/2026/014', expiresOn: day(300), letter });
+  await m.claimApproval(token((await m.portalLink(oligos.id, false)).url), { kind: 'biosafety', person: 'Miriam Demo', role: 'Managing director', authority: 'Uganda National Council for Science and Technology (UNCST)', reference: 'UNCST/IMP/2026/221', expiresOn: day(280), letter });
+  for (const a of (await m.overview()).approvals) await m.checkApproval(a.id, { action: 'approved', expiresOn: a.expiresOn, note: 'Checked against the register.' });
+  await m.applyApproval(user(2), { kind: 'biosafety', person: 'Dr Samuel Demo', role: 'Laboratory manager', authority: 'Uganda National Council for Science and Technology (UNCST)', reference: 'UNCST/BSC/2026/031', expiresOn: day(200), letter });
+
+  // Lakeview: a plasmid, which only an approved institution may order
+  await ask(1, [{ productName: 'Plasmid pET-28a(+), 10 ug', quantity: 1, temperature: 'frozen', endUse: 'research', seq: {
+    kind: 'plasmid', hidden: false, fields: { type: 'A plasmid from a collection or catalogue', name: 'pET-28a(+)', resistance: 'Kanamycin', strain: 'DH5α', supplied: 'Purified DNA', amount: '10 µg', risk: 'No' }, seqs: [],
+  } }], -0.15, { replyBy: day(3), distributorIds: [oligos.id] });
+
   // Riverside: a new request nobody has answered
   await ask(2, [item('Q5 High-Fidelity 2X Master Mix', 'New England Biolabs', 'M0492S', '100 reactions', 1)], -0.1, { replyBy: day(3) });
   // Lakeside: a brand no live distributor covers, so staff must find one

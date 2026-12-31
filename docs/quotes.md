@@ -42,6 +42,23 @@ Primers, probes, RNA oligos, genes, plasmids and phages open extra questions. Th
 - **Permits**: plasmids, phages and strains bring up the UNCST guidance. Makers also screen sequences and buyers, and may refuse an order.
 - **Database**: nothing new. Quote requests keep the details inside the item; pool items keep them inside the note.
 
+## Material only approved institutions may order
+
+Some reagents and genetic materials can harm people, animals or crops. The rules are in `src/lib/controlled.ts`, and nothing here is a legal clearance: it is a gate inside HelixPool, on top of the permits a country asks for.
+
+- **Four approvals**: biosafety (living and genetic material), controlled and hazardous chemicals, radioactive material, and testing patients or animals. Each is a paper the institution already holds, with the person responsible, the authority, a reference, an end date and the file itself.
+- **Which items are gated** comes from the permits the app already works out for an item (GMO, plasmid, radioactive, chemical, precursor, NDA), from the sequence question "does it come from, or code for part of, a pathogen or a toxin", and from words such as pathogen, toxin, infectious, patient samples or BSL-3. Fewer than a sixth of the marketplace is affected; ordinary reagents are untouched.
+- **Both sides** must hold the approval. A lab cannot send such an item until its papers are recorded, and only sellers holding the same approval are asked. The maker is never contacted direct for one.
+- **Staff check every paper** by hand, in the Approvals tab: they open the file, confirm the number with the authority, set the end date and approve, or decline with a reason. An approval that is near its end sends one message to the holder, 30 days before.
+- **A riskier item is held**: when the name, the note or the lab's own answer points at a pathogen, a toxin or a high containment level, the request goes nowhere until a person reads it. Staff send it or stop it with a reason, and the lab sees why on its own page.
+- **Sellers see a statement**, not the papers: that we have seen the institution's own approval for this kind of material, and that they must still check the buyer as their own rules require.
+- **The weekly pool basket** uses the same gate, and the sign-up pages say so for labs and for distributors.
+- **Database**: one new table, `mk_approvals`, and one new column, `mk_requests.held_reason`.
+
+## Telling labs about an open pool
+
+A lab that orders alone pays for a whole shipment. When a pool is already open for a maker in the lab's list, the app says so in a card that blinks gently, with who is in it, when it closes and, in My requests, what joining would cost against importing alone. The blinking stops for anyone whose device asks for less movement, and on hover or focus. Nothing is moved without the lab pressing the button.
+
 ## Speed
 
 - Quotes are due in two working days. Weekends do not count.

@@ -1,5 +1,8 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { ApprovalsView } from '../../lib/marketService';
+import { marketApi } from '../../services/marketApi';
 import { apiService, type AuthUserDto } from '../../services/apiService';
+import { Approvals } from '../market/Approvals';
 import { cardClass, Field, inputClass, primaryClass, secondaryClass, useAction } from '../ui';
 import { INSTITUTIONS } from './AuthView';
 
@@ -9,6 +12,9 @@ export function AccountView({ user, onUser, onSignOut }: { user: AuthUserDto; on
     withholdingExempt: user.withholdingExempt, deliveryCity: user.deliveryCity, maxFreightUsd: user.maxFreightUsd === null ? '' : String(user.maxFreightUsd),
   });
   const [code, setCode] = useState('');
+  const [approvals, setApprovals] = useState<ApprovalsView | null>(null);
+  const loadApprovals = useCallback(async () => { setApprovals(await marketApi.approvals().catch(() => null)); }, []);
+  useEffect(() => { void loadApprovals(); }, [loadApprovals]);
   const confirm = useAction();
   const save = useAction();
   const set = (patch: Partial<typeof form>) => setForm((f) => ({ ...f, ...patch }));
@@ -70,6 +76,7 @@ export function AccountView({ user, onUser, onSignOut }: { user: AuthUserDto; on
         {save.messages}
         <button type="submit" disabled={save.busy} className={primaryClass}>Save</button>
       </form>
+      {approvals && <Approvals view={approvals} side="lab" onApply={(body) => marketApi.apply(body)} onFile={(id) => marketApi.file(id)} onDone={loadApprovals} />}
     </div>
   );
 }

@@ -103,6 +103,7 @@ export function HelpView({ listing }: { listing: PoolListing | null }) {
           <li>Once goods are bought, you cannot cancel because you changed your mind.</li>
           <li>Delivery dates are estimates. Customs can take longer.</li>
           <li>You must say truthfully what the items are for, and hold the permits they need.</li>
+          <li>Material that can harm people, animals or crops goes only to institutions whose own approval papers we have seen: living and genetic material, controlled or hazardous chemicals, radioactive material, and items used on patients or animals. Send your papers once, under Approvals on your account page. We may also read such an item ourselves before it goes to a seller, and we may refuse it. This is our own check, not a permit, and it does not replace anything your country or the maker asks of you.</li>
         </ul>
       </Part>
 
@@ -112,6 +113,7 @@ export function HelpView({ listing }: { listing: PoolListing | null }) {
           <li>The sellers you choose see your name, institution, email, phone, city and the items. If you order primers, genes or plasmids, they also see your sequences while your request is open, unless you hide them until you order. Emails never contain the sequences. They never see other sellers’ prices or a price you noted for yourself.</li>
           <li>For the weekly pool, the supplier, importer, clearing agent and courier see what they need to deliver. The maker and our team see your sequences, because they must be made. End users’ names go on the papers because customs asks.</li>
           <li>Other labs never see your name, your order or your sequences.</li>
+          <li>Approval papers you send us are read by our team and kept with your account. A seller is only told that we have seen your institution's approval for that kind of material. The file itself never leaves us.</li>
           <li>We find primers, genes and plasmids in your list with rules inside HelixPool. No sequence you paste is sent to an AI service.</li>
           <li>{c?.importer.name || 'The importer'} and HelixPool keep invoices and tax papers for as long as tax law requires.</li>
           {listing?.canReadFiles && <li>If you upload a quotation, Google’s Gemini service reads it to fill in your list, with any sequences in it. Paste sequences instead to keep them inside HelixPool.</li>}

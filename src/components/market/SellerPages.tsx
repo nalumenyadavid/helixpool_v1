@@ -5,6 +5,7 @@ import type { PortalView, SellerView, Terms } from '../../lib/marketService';
 import { isCold, OUTCOME_LABELS, REMEDY_LABELS } from '../../lib/trust';
 import { split } from '../../lib/parseList';
 import { count, day } from '../../lib/poolFormatting';
+import { Approvals } from './Approvals';
 import { marketApi } from '../../services/marketApi';
 import { cardClass, download, Field, inputClass, Notice, primaryClass, quietClass, secondaryClass, useAction } from '../ui';
 import { FileButton, FileField, FileList, PromiseForm, PromiseText, Record as SellerRecord, type FilePick } from './Parts';
@@ -253,6 +254,12 @@ function Company({ view, token, reload }: { view: PortalView; token: string; rel
           <div><button type="submit" disabled={busy} className={secondaryClass}>Send it for checking</button></div>
         </form>
       </section>
+      <Approvals
+        view={view.approvals} side="seller"
+        onApply={(body) => marketApi.partner.apply(token, body)}
+        onFile={(id) => marketApi.partner.file(token, id)}
+        onDone={reload}
+      />
       {view.promise.agreed && view.promise.current && <section className={`${cardClass} space-y-3 text-sm`}><h2 className="text-base font-semibold">Your promise on faulty goods</h2><p>Accepted by {view.promise.agreed.by}, {day(view.promise.agreed.at)}.</p><PromiseText text={view.promise.agreed.text} /></section>}
       <form className={`${cardClass} space-y-4`} onSubmit={(e) => { e.preventDefault(); void run(() => marketApi.partner.save(token, { ...f }), 'Saved.'); }}>
         <h2 className="font-semibold">Company details</h2>
@@ -312,6 +319,7 @@ export function JoinPage() {
             <li>Use a lab’s contact details only for its requests and orders.</li>
             <li>We publish how fast you answer, how often you deliver on time and cold, and how you settle problems. You cannot pay to change it or to be listed higher.</li>
             <li>{terms?.partnerFeeUsd ? `Joining is free, and so are your first ${terms.freeOrders} delivered orders. After that, the plan is $${terms.partnerFeeUsd} a month if you want to continue. We tell you 30 days before.` : `Joining is free. If we start a monthly plan, it begins only after you have delivered ${terms?.freeOrders ?? 3} orders won here, and we tell you 30 days before.`} It is a flat fee, never a share of sales.</li>
+            <li>Supply material that can harm people, animals or crops, such as living and genetic material, controlled chemicals or radioactive material, only once we have seen your own licence for it. You send it from your portal, under Approvals, and we only put such a request to sellers who hold one. You still check every buyer as your own rules require.</li>
             <li>We may pause a company whose proof ends or that leaves problems unsettled.</li>
           </ul>
           <label className="flex items-center gap-3 min-h-11"><input type="checkbox" required checked={agree} onChange={(e) => setAgree(e.target.checked)} className={check} />We accept these terms, and I may agree to them for the company</label>

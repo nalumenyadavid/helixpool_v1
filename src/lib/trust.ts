@@ -69,7 +69,7 @@ export const isCold = (i: Pick<RequestItem, 'temperature'>) => ['4C', 'minus20',
 export const shortDated = (o: Pick<MarketOrder, 'batches' | 'quote' | 'deliveredOn'>, on: string) =>
   o.batches.filter((b) => b.expires && b.expires < iso(Date.parse(o.deliveredOn || on) + (o.quote.shelfMonths ?? 0) * 30 * DAY));
 
-export interface StoredFile { id: number; kind: 'brand' | 'order'; refId: number; label: string; by: 'seller' | 'lab' | 'staff'; fileName: string; mimeType: string; createdAt: string }
+export interface StoredFile { id: number; kind: 'brand' | 'order' | 'approval'; refId: number; label: string; by: 'seller' | 'lab' | 'staff'; fileName: string; mimeType: string; createdAt: string }
 export interface Upload { fileName: string; mimeType: string; content: string }
 const STARTS: Record<string, (head: string) => boolean> = {
   'application/pdf': (h) => h.startsWith('%PDF-'), 'image/png': (h) => h.startsWith('\x89PNG\r\n\x1a\n'),

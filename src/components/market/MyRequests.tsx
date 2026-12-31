@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { BasketEstimate } from '../../lib/basket';
 import { CONDITION_LABELS, money, ORDER_LABELS, today, totals, type Condition } from '../../lib/market';
 import { isCold, LASTS, OUTCOME_LABELS, REMEDY_LABELS, type Outcome, type Remedy } from '../../lib/trust';
@@ -8,7 +8,7 @@ import { apiService, type AuthUserDto, type DraftLine } from '../../services/api
 import { draftAgain, marketApi, type QuoteDraft } from '../../services/marketApi';
 import { cardClass, ConfirmButton, Field, inputClass, Notice, primaryClass, quietClass, secondaryClass, useAction } from '../ui';
 import { emptyLine } from '../pooledpay/OrderView';
-import { FileField, FileList, PromiseDetails, Record as SellerRecord, type FilePick } from './Parts';
+import { FileField, FileList, PoolNudge, PromiseDetails, Record as SellerRecord, type FilePick } from './Parts';
 import { PaperDialog, type Paper } from './Papers';
 import { SequenceView } from '../SequenceForm';
 import { QuoteForm } from './QuoteForm';
@@ -95,6 +95,7 @@ function Request({ r, rate, reminders, startOpen, reload, onAgain, onPool }: { r
       </button>
       {open && (
         <>
+          {r.heldReason && <Notice kind={r.status === 'closed' ? 'warn' : 'info'}>{r.status === 'closed' ? `We could not send this: ${r.heldReason}` : `Nothing has gone out yet. ${r.heldReason} We usually answer within one working day.`}</Notice>}
           {live.length > 0 && <div className="space-y-4">{live.map((o) => <Order key={o.id} o={o} r={r} reminder={reminders.find((m) => m.orderId === o.id)} busy={busy} run={run} onPaper={setPaper} />)}</div>}
           {r.rows.length > 0 && ordered.size < r.items.length && r.items.some((x) => !ordered.has(x.id) && r.invites.some((i) => i.quote?.lines[x.id]?.price != null)) && <Quotes r={r} ordered={ordered} rate={rate} busy={busy} run={run} />}
           {waiting.length > 0 && ordered.size < r.items.length && (
@@ -243,11 +244,41 @@ function Sequences({ r, busy, run }: { r: LabRequest; busy: boolean; run: Run })
 function PoolOption({ r, onPool }: { r: LabRequest; onPool: (lines: DraftLine[]) => void }) {
   const [estimate, setEstimate] = useState<BasketEstimate | null>(null);
   const { busy, run, messages } = useAction();
+  const asked = useRef(false);
   const lines = r.items.filter((i) => i.brand).map((i) => emptyLine({ supplierName: i.brand, productName: [i.productName, i.packSize].filter(Boolean).join(', '), sku: i.sku, quantity: String(i.quantity), unitPriceUsd: i.knownPriceUsd === null ? '' : String(i.knownPriceUsd), temperature: i.temperature, endUse: i.endUse, note: i.note, seq: i.seq ?? null }));
-  if (lines.length === 0) return null;
   const left = r.items.filter((i) => !i.brand).map((i) => i.productName);
   const noPrice = lines.some((l) => !l.unitPriceUsd);
   const sum = (key: 'now' | 'alone') => estimate?.groups.reduce((s, g) => s + g[key].totalUsd, 0) ?? 0;
+  // Ask once, quietly, so a lab that could join an open pool is told instead of ordering alone again.
+  useEffect(() => {
+    if (asked.current || lines.length === 0) return;
+    asked.current = true;
+    void apiService.pools.estimate(lines, false).then(setEstimate, () => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per request card
+  }, []);
+  if (lines.length === 0) return null;
+  const open = estimate?.groups.filter((g) => g.closesAt) ?? [];
+  const saving = sum('alone') - sum('now');
+  if (open.length > 0) {
+    return (
+      <div className="space-y-3">
+        {messages}
+        <PoolNudge
+          title={`A pool is already open for ${open.map((g) => g.supplierName).join(' and ')}`}
+          lines={[
+            `${open.map((g) => `${g.supplierName} closes ${closingTime(g.closesAt!)}`).join('. ')}.`,
+            saving > 0.005
+              ? `Joining it costs about ${usd(sum('now'))} for transport, taxes and fees, against about ${usd(sum('alone'))} if you import this alone. That is about ${usd(saving)} saved, because the shipment is shared.`
+              : `About ${usd(sum('now'))} for transport, taxes and fees. More labs joining this pool lowers your share again.`,
+            left.length > 0 ? `Without a brand we cannot import ${left.join(', ')}.` : '',
+          ].filter(Boolean)}
+          action="Put these in the open pool"
+          busy={busy}
+          onAct={() => onPool(lines)}
+        />
+      </div>
+    );
+  }
   return (
     <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 space-y-3 text-sm">
       <div><h3 className="font-semibold">Or import it in the weekly pool</h3><p className="text-slate-700">Labs that order from the same maker share one shipment and one transport charge. Slower than local stock, and useful when nobody local has it.</p></div>

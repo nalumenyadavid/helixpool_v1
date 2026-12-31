@@ -62,7 +62,7 @@ export function startOver() {
     })),
     suppliers: DIRECTORY,
     intake: [intakeRequest()],
-    market: { distributors: [], brands: [], prices: [], requests: [], invites: [], orders: [], shelf: [], files: [], blobs: [], reminders: [] },
+    market: { distributors: [], brands: [], prices: [], requests: [], invites: [], orders: [], shelf: [], files: [], blobs: [], reminders: [], approvals: [] },
     accounts: [{ id: 1, payee: 'importer', details: PAY_TO, status: 'approved', createdByName: 'Demo colleague', approvedByName: 'Demo owner', createdAt: now, mine: false }],
   };
   seed(tools);
@@ -119,6 +119,9 @@ function marketRoute(method: string, path: string, b: Row): Promise<unknown> {
     'POST /market/invites/#/quote': () => market.labQuote(me(), n, b.quote), 'POST /market/orders/#': () => market.labOrder(me(), n, b),
     'POST /market/seller/open': () => market.openInvite(b.token), 'POST /market/seller/quote': () => market.answerInvite(b.token, b.quote), 'POST /market/seller/decline': () => market.declineInvite(b.token, b), 'POST /market/seller/order': () => market.sellerOrder(b.token, b.orderId, b),
     'POST /market/orders/#/again': () => market.reorder(me(), n, b), 'POST /market/orders/#/reminder': () => market.setReminder(me(), n, b), 'GET /market/files/#': () => market.labFile(me(), n), 'GET /market/terms': () => market.terms(),
+    'GET /market/approvals': () => market.myApprovals(me()), 'POST /market/approvals': () => market.applyApproval(me(), b),
+    'POST /market/partner/approvals': () => market.partnerApprovals(b.token), 'POST /market/partner/approval': () => market.claimApproval(b.token, b),
+    'POST /admin/market/approvals/#': () => market.checkApproval(n, b), 'POST /admin/market/requests/#/clear': () => market.clearRequest(n, b),
     'POST /market/seller/file': () => market.sellerFile(b.token, b.fileId), 'POST /market/partner/file': () => market.partnerFile(b.token, b.fileId), 'POST /market/partner/promise': () => market.acceptPromise(b.token, b),
     'POST /admin/market/distributors/#/plan': () => market.recordPlan(n), 'GET /admin/market/files/#': () => market.staffFile(n),
     'POST /market/partner/open': () => market.portal(b.token), 'POST /market/partner/save': () => market.savePartner(b.token, b), 'POST /market/partner/brand': () => market.claimBrand(b.token, b), 'POST /market/partner/prices': () => market.savePrices(b.token, b),
@@ -444,9 +447,11 @@ function route(method: string, path: string, b: Row): unknown {
     const user = me();
     const lines = linesOf(b);
     if (lines.some((l) => l.endUse === 'unknown')) fail(400, 'Choose what each item is for. Customs will ask.');
-    Object.assign(user, { deliveryCity: need(b, 'deliveryCity', 'Enter your delivery city.'), maxFreightUsd: num(b.maxFreightUsd, 1, 1e5, 'Enter a valid transport limit in USD.') });
-    lines.forEach((l) => addItem(labContact(user.id), l));
-    return { added: lines.length };
+    return market.guardControlled(user.id, lines).then(() => {
+      Object.assign(user, { deliveryCity: need(b, 'deliveryCity', 'Enter your delivery city.'), maxFreightUsd: num(b.maxFreightUsd, 1, 1e5, 'Enter a valid transport limit in USD.') });
+      lines.forEach((l) => addItem(labContact(user.id), l));
+      return { added: lines.length };
+    });
   }
   if ((p = m('(?:PATCH|DELETE) /weekly-pools/items/#'))) {
     const { item, pool, member } = itemBy(p[0]);

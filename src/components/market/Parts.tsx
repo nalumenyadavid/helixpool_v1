@@ -56,3 +56,22 @@ export function Record({ s }: { s: Score }) {
   if (known.length === 0) return <p className="text-slate-600">{scoreText(s)}.</p>;
   return <details><summary className="min-h-11 flex items-center cursor-pointer text-slate-700 underline underline-offset-4">{scoreText(s)}</summary><dl className="grid grid-cols-[1fr_auto] max-w-sm gap-x-6 tabular-nums">{known.map(([k, v]) => <div key={k} className="contents"><dt className="py-1 border-b border-slate-100">{k}</dt><dd className="py-1 border-b border-slate-100 text-right font-medium">{v}</dd></div>)}</dl></details>;
 }
+
+/**
+ * A gentle, blinking nudge to join a pool that is already open, instead of paying for a shipment alone.
+ * It stops blinking for anyone who asked their device for less movement.
+ */
+export function PoolNudge({ title, lines, action, onAct, busy = false }: {
+  title: string; lines: string[]; action: string; onAct: () => void; busy?: boolean;
+}) {
+  return (
+    <div className="rounded-lg border-2 border-emerald-500 bg-emerald-50 p-4 space-y-2 text-sm text-emerald-950">
+      <h3 className="text-base font-semibold">{title}</h3>
+      {lines.map((l) => <p key={l}>{l}</p>)}
+      <button
+        type="button" disabled={busy} onClick={onAct}
+        className="min-h-12 px-4 rounded-lg bg-emerald-700 text-white font-semibold animate-pulse motion-reduce:animate-none hover:animate-none focus:animate-none"
+      >{action}</button>
+    </div>
+  );
+}

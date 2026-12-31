@@ -12,6 +12,7 @@ import {
   uniqueIndex,
 } from 'drizzle-orm/pg-core';
 import type { Condition, Contact, Currency, DistributorStatus, InviteStatus, OrderStatus, Quote, RequestItem } from '../lib/market.ts';
+import type { Approval } from '../lib/controlled.ts';
 import type { Batch, Claim, ColdRecord, Promised, StoredFile } from '../lib/trust.ts';
 
 export const users = pgTable('users', {
@@ -669,7 +670,7 @@ export const mkRequests = pgTable('mk_requests', {
   status: text('status').$type<'open' | 'closed'>().notNull(), contact: jsonb('contact').$type<Contact>().notNull(), country: text('country').notNull(), city: words('city'),
   neededBy: words('needed_by'), replyBy: words('reply_by'), note: words('note'), items: jsonb('items').$type<RequestItem[]>().notNull(),
   allowMore: boolean('allow_more').notNull().default(false), publicBuyer: boolean('public_buyer').notNull().default(false), createdAt: words('created_at'),
-  widenedAt: words('widened_at'), repeatOf: integer('repeat_of').notNull().default(0),
+  widenedAt: words('widened_at'), repeatOf: integer('repeat_of').notNull().default(0), heldReason: words('held_reason'),
 }, (t) => [index('mk_requests_user').on(t.userId)]);
 export const mkInvites = pgTable('mk_invites', {
   id: serial('id').primaryKey(), requestId: integer('request_id').references(() => mkRequests.id, { onDelete: 'cascade' }).notNull(),
@@ -700,6 +701,12 @@ export const mkFiles = pgTable('mk_files', {
 export const mkBlobs = pgTable('mk_blobs', {
   id: serial('id').primaryKey(), fileId: integer('file_id').references(() => mkFiles.id, { onDelete: 'cascade' }).notNull(), content: text('content').notNull(),
 }, (t) => [index('mk_blobs_file').on(t.fileId)]);
+/** Approvals an institution or a seller holds for controlled material, as our staff recorded them. */
+export const mkApprovals = pgTable('mk_approvals', {
+  id: serial('id').primaryKey(), holder: text('holder').$type<Approval['holder']>().notNull(), holderId: integer('holder_id').notNull(), kind: text('kind').$type<Approval['kind']>().notNull(),
+  person: words('person'), role: words('role'), authority: words('authority'), reference: words('reference'), expiresOn: words('expires_on'), fileId: integer('file_id').notNull().default(0),
+  status: text('status').$type<Approval['status']>().notNull(), note: words('note'), checkedOn: words('checked_on'), remindedAt: words('reminded_at'), createdAt: words('created_at'),
+}, (t) => [index('mk_approvals_holder').on(t.holder, t.holderId)]);
 /** When a lab wants to hear that a routine order runs out. */
 export const mkReminders = pgTable('mk_reminders', {
   id: serial('id').primaryKey(), userId: integer('user_id').references(() => merchantUsers.id, { onDelete: 'cascade' }).notNull(), orderId: integer('order_id').references(() => mkOrders.id, { onDelete: 'cascade' }).notNull(),

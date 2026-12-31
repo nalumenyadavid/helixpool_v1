@@ -2,10 +2,11 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Search, Trash2, Upload } from 'lucide-react';
 import { addDays, COUNTRIES, requestText, today, type RequestItem } from '../../lib/market';
 import type { MarketPlan, PriceHit } from '../../lib/marketService';
+import { APPROVALS, type ApprovalKind } from '../../lib/controlled';
 import { parseList } from '../../lib/parseList';
 import { blankDetails, detectKind, nameFor, seqProblems, takeSequences, type SeqKind } from '../../lib/sequence';
 import { KindPicker, lifted, SequenceForm } from '../SequenceForm';
-import { count, day } from '../../lib/poolFormatting';
+import { closingTime, count, day } from '../../lib/poolFormatting';
 import { TEMPERATURE_LABELS, TEMPERATURES } from '../../lib/poolingEngine';
 import { readFile } from '../../lib/receiptUpload';
 import { END_USE_LABELS, END_USES } from '../../lib/ugandaPermits';
@@ -13,15 +14,19 @@ import { apiService, type AuthUserDto, type DraftLine, type PoolListing } from '
 import { detailsOf, marketApi, newDraft, type QuoteDraft } from '../../services/marketApi';
 import { emptyLine } from '../pooledpay/OrderView';
 import { addWorkingDays } from '../../lib/trust';
-import { FileButton, PromiseDetails, Record } from './Parts';
+import { FileButton, PoolNudge, PromiseDetails, Record } from './Parts';
+import { supplierKey } from '../../lib/supplierMatching';
 import { cardClass, Field, inputClass, Notice, primaryClass, secondaryClass, useAction } from '../ui';
 
 const check = 'size-6 shrink-0 accent-emerald-700';
 
-export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPool }: {
+export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPool, onAccount }: {
   listing: PoolListing | null; list: QuoteDraft[]; setList: React.Dispatch<React.SetStateAction<QuoteDraft[]>>; user: AuthUserDto | null;
-  onSignIn: () => void; onSent: (message: string) => void; onPool: (lines: DraftLine[]) => void;
+  onSignIn: () => void; onSent: (message: string) => void; onPool: (lines: DraftLine[]) => void; onAccount: () => void;
 }) {
+  // Approvals this institution holds, so a controlled item says at once whether it may be ordered.
+  const [held, setHeld] = useState<string[]>([]);
+  useEffect(() => { if (user) void marketApi.approvals().then((a) => setHeld(a.live), () => undefined); else setHeld([]); }, [user]);
   const [f, setF] = useState({ endUse: 'unknown', country: 'Uganda', city: '', neededBy: '', replyBy: addWorkingDays(today(), 2), note: '', publicBuyer: false, allowMore: true, reviewed: false });
   const set = (patch: Partial<typeof f>) => setF((old) => ({ ...old, ...patch, reviewed: patch.reviewed ?? false }));
   const [plan, setPlan] = useState<{ for: string; data: MarketPlan } | null>(null);
@@ -58,6 +63,10 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
   const open = items.filter((i, n) => (i.seq ? seqProblems(i.seq) : data?.items[n]?.gaps ?? []).length).length;
   const toggle = (id: string) => { setOff((old) => (old.includes(id) ? old.filter((x) => x !== id) : [...old, id])); set({}); };
   const first = sellers[0] ?? makers[0];
+  // Pools already open for a maker in this list. Joining one shares the shipment instead of paying for it alone.
+  const openPools = (listing?.suppliers ?? []).filter((su) => su.pool && ready.some((l) => l.brand && supplierKey(l.brand) === supplierKey(su.name)));
+  // Items this institution may not order yet. The server checks the same thing again.
+  const shortOf = (data?.items ?? []).map((shown, n) => (shown.control.kinds.some((k) => !held.includes(k)) ? items[n]?.productName ?? '' : '')).filter(Boolean);
 
   const preview = first && requestText({
     code: '(number)', contact: { name: user?.fullName ?? '(your name)', institution: user?.businessName ?? '(your institution)', email: user?.email ?? '(your email)', phone: user?.phone ?? '' },
@@ -72,7 +81,9 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
       setList([]);
       setOff([]);
       set({ note: '', neededBy: '' });
-      onSent(r.waitingForContact ? `${r.code} is saved. It goes out as soon as you confirm your email or phone.` : `${r.code} is on its way. Quotes appear here, and we message you when each one arrives.`);
+      onSent(r.held
+        ? `${r.code} is saved. One item is controlled, so our team reads it before it goes to any seller. We usually answer within one working day.`
+        : r.waitingForContact ? `${r.code} is saved. It goes out as soon as you confirm your email or phone.` : `${r.code} is on its way. Quotes appear here, and we message you when each one arrives.`);
     });
   };
 
@@ -101,7 +112,7 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
                 </Field>
               </div>
               <ul className="space-y-3">
-                {list.map((l) => <ItemCard key={l.key} line={l} info={data?.items[ready.indexOf(l)]} onChange={(patch) => change(l.key, patch)} onRemove={() => { setList((old) => old.filter((x) => x.key !== l.key)); set({}); }} />)}
+                {list.map((l) => <ItemCard key={l.key} line={l} info={data?.items[ready.indexOf(l)]} held={held} onAccount={onAccount} onChange={(patch) => change(l.key, patch)} onRemove={() => { setList((old) => old.filter((x) => x.key !== l.key)); set({}); }} />)}
               </ul>
               <datalist id="brands">{names.map((n) => <option key={n} value={n} />)}</datalist>
               <button type="button" className={secondaryClass} onClick={() => setList((old) => [...old, newDraft()])}>Add another item</button>
@@ -165,11 +176,28 @@ export function GetQuotes({ listing, list, setList, user, onSignIn, onSent, onPo
               )}
               <label className="flex items-start gap-3 text-sm min-h-11"><input type="checkbox" required checked={f.reviewed} onChange={(e) => setF((old) => ({ ...old, reviewed: e.target.checked }))} className={check} /><span className="pt-0.5">I checked the items and the message. Send it in my name, with my email and phone.</span></label>
               {messages}
-              <button type="submit" disabled={busy || open > 0 || plan?.for !== question} className={`${primaryClass} w-full sm:w-auto`}>
+              {shortOf.length > 0 && (
+                <Notice kind="warn">
+                  We can only send these to approved institutions: {shortOf.join(', ')}. Send us your papers under Approvals on your account page, or take those items out of this list.
+                  {' '}<button type="button" className="min-h-11 underline underline-offset-4 font-semibold" onClick={onAccount}>Open your account page</button>
+                </Notice>
+              )}
+              <button type="submit" disabled={busy || open > 0 || shortOf.length > 0 || plan?.for !== question} className={`${primaryClass} w-full sm:w-auto`}>
                 {busy ? 'Sending...' : !user ? 'Sign in and send' : chosen ? `Send to ${count(chosen, 'seller')}` : 'Send to our team'}
               </button>
               {open > 0 && <p className="text-sm text-slate-700">Fill in the missing details above first.</p>}
             </section>
+            {f.country === 'Uganda' && openPools.length > 0 && (
+              <PoolNudge
+                title={`A pool is already open for ${openPools.map((su) => su.name).join(' and ')}`}
+                lines={[
+                  `${openPools.map((su) => `${su.name}: ${count(su.pool!.labCount, 'lab')} already in, ${count(su.pool!.itemCount, 'item')}, closes ${closingTime(su.pool!.closesAt)}`).join('. ')}.`,
+                  'Everyone in a pool shares one shipment and one transport charge, so a single order on its own costs you more. You still get your own invoice and your own goods.',
+                ]}
+                action="Join the open pool with my list"
+                onAct={() => { onPool(ready.map((l) => emptyLine({ supplierName: l.brand, productName: [l.productName, l.packSize].filter(Boolean).join(', '), sku: l.sku, quantity: l.quantity, unitPriceUsd: l.knownPriceUsd, temperature: l.temperature, endUse: f.endUse, note: l.note, seq: detailsOf(l) }))); setList([]); }}
+              />
+            )}
             {f.country === 'Uganda' && (
               <section className={`${cardClass} flex flex-wrap items-center justify-between gap-3 text-sm`}>
                 <div className="max-w-xl"><h2 className="text-base font-semibold">Or import it in the weekly pool</h2><p className="text-slate-700">Labs that order from the same maker share one shipment. It is slower than local stock. You need to name a maker for each item.</p></div>
@@ -271,7 +299,9 @@ function readKind(i: Record<string, unknown>) {
   return kind ? blankDetails(kind) : undefined;
 }
 
-function ItemCard({ line, info, onChange, onRemove }: { line: QuoteDraft; info?: MarketPlan['items'][number]; onChange: (patch: Partial<QuoteDraft>) => void; onRemove: () => void }) {
+function ItemCard({ line, info, held, onAccount, onChange, onRemove }: {
+  line: QuoteDraft; info?: MarketPlan['items'][number]; held: string[]; onAccount: () => void; onChange: (patch: Partial<QuoteDraft>) => void; onRemove: () => void;
+}) {
   const seq = detailsOf(line);
   const missing = seq ? seqProblems(seq) : info?.gaps ?? [];
   const text = (key: 'productName' | 'brand' | 'sku' | 'packSize' | 'quantity' | 'note', label: string, className: string, props: React.InputHTMLAttributes<HTMLInputElement> = {}, lacks = false) => (
@@ -296,6 +326,16 @@ function ItemCard({ line, info, onChange, onRemove }: { line: QuoteDraft; info?:
         <div className="text-sm text-slate-700 space-y-1">
           {info.storage && <p>Storage: {info.storage}.{info.storageGuessed && ' We worked this out from the name. Correct it below if it is wrong.'}</p>}
           {info.listed.map((p) => <p key={`${p.from}${p.price}`}>{p.from} lists {p.productName}{p.packSize && `, ${p.packSize}`} at {p.price} ({day(p.listedOn)}).</p>)}
+          {info.control.kinds.length > 0 && (
+            <div className={`rounded-lg border px-3 py-2 ${info.control.kinds.every((k) => held.includes(k)) ? 'border-emerald-300 bg-emerald-50 text-emerald-950' : 'border-amber-300 bg-amber-50 text-amber-950'}`}>
+              <p className="font-semibold">Only approved institutions may order this.</p>
+              <p>{info.control.why.length ? `We ask because ${info.control.why.join(', and ')}.` : ''} Needed: {info.control.kinds.map((k) => APPROVALS[k as ApprovalKind].title.toLowerCase()).join(', ')}.</p>
+              {info.control.kinds.every((k) => held.includes(k))
+                ? <p>Your institution’s papers are recorded with us, so this item can go out.</p>
+                : <p>Send us your institution’s papers once, under Approvals on your account page. <button type="button" className="min-h-11 underline underline-offset-4 font-semibold" onClick={onAccount}>Open your account page</button></p>}
+              {info.control.review && <p>Our team also reads this item itself before it goes to any seller.</p>}
+            </div>
+          )}
           {info.permits.filter((p) => p.level === 'required').map((p) => (
             <details key={p.id} className="rounded-lg bg-amber-50 border border-amber-300 px-3 text-amber-950">
               <summary className="min-h-11 flex items-center cursor-pointer font-semibold">{p.confirmed ? 'Permit needed' : 'Permit likely needed'} if imported: {p.title}</summary>

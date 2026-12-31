@@ -14,12 +14,13 @@ import {
   type Batch, type Claim, type Outcome, type Reminder, type Remedy, type StoredFile, type Upload,
 } from './trust.ts';
 import { CATALOGUE, GROUPS, isListed, makes, slug, type CatalogueItem } from './catalogue.ts';
+import { approvalEndsSoon, approvalLive, APPROVAL_KINDS, APPROVALS, buyerStatement, controlFor, controlGaps, liveKinds, type Approval, type ApprovalKind, type Control } from './controlled.ts';
 import { hide, listsKind, noBases, readDetails, ruleWords, SEQ_KINDS, SEQ_MAKERS } from './sequence.ts';
 import { supplierKey } from './supplierMatching.ts';
 import { classifyItem, TEMPERATURE_LABELS, TEMPERATURES, type Temperature } from './poolingEngine.ts';
 import { END_USES, permitsFor, type EndUse } from './ugandaPermits.ts';
 
-export interface Tables { distributors: Distributor; brands: Brand; prices: Price; requests: QuoteRequest; invites: Invite; orders: MarketOrder; shelf: ShelfChange; files: StoredFile; blobs: { id: number; fileId: number; content: string }; reminders: Reminder }
+export interface Tables { approvals: Approval; distributors: Distributor; brands: Brand; prices: Price; requests: QuoteRequest; invites: Invite; orders: MarketOrder; shelf: ShelfChange; files: StoredFile; blobs: { id: number; fileId: number; content: string }; reminders: Reminder }
 type Where<T> = { [K in keyof T]?: T[K] | Array<T[K]> };
 export interface Store {
   find<N extends keyof Tables>(table: N, where?: Where<Tables[N]>): Promise<Array<Tables[N]>>;
@@ -125,7 +126,9 @@ export function createMarket(deps: Deps) {
   }
   const labFile = (user: MarketUser, id: number) => openFile(id, async (f) => (f.kind === 'brand'
     ? (await store.find('brands', { id: f.refId })).some((b) => brandLive(b, on()))
-    : (await store.find('orders', { id: f.refId, userId: user.id })).length > 0));
+    : f.kind === 'approval'
+      ? (await store.find('approvals', { id: f.refId, holder: 'lab', holderId: user.id })).length > 0
+      : (await store.find('orders', { id: f.refId, userId: user.id })).length > 0));
   async function dropBrand(s: Store, id: number) {
     for (const f of await s.find('files', { kind: 'brand', refId: id })) { await s.remove('blobs', { fileId: f.id }); await s.remove('files', { id: f.id }); }
     await s.remove('brands', { id });
@@ -253,6 +256,12 @@ export function createMarket(deps: Deps) {
   const countryFrom = (v: unknown) => COUNTRIES.find((c) => c === v) ?? 'Uganda';
 
   /** Who could quote for this list, and what is still missing from it. Sends nothing. */
+  /** What an item needs before anyone may ask for it or supply it. */
+  function controlOf(item: Pick<RequestItem, 'productName' | 'note' | 'endUse' | 'temperature' | 'seq'>): Control {
+    const what = item.productName + ruleWords(item.seq);
+    const c = classifyItem({ productName: what, declaredTemperature: item.temperature as Temperature, declaredHazard: 'unknown' });
+    return controlFor({ productName: item.productName, note: item.note, permitIds: permitsFor({ productName: what, endUse: item.endUse, hazard: c.hazard }).map((x) => x.id), seq: item.seq });
+  }
   async function plan(body: Raw) {
     const items = await readItems(body.items, false);
     const country = countryFrom(body.country);
@@ -270,28 +279,41 @@ export function createMarket(deps: Deps) {
       makes: (itemId, key) => { const made = items.find((i) => i.id === itemId)?.seq?.kind; if (made) return SEQ_MAKERS[made].some((m) => supplierKey(m) === key); const kind = kindOf(itemId); return Boolean(kind && makes(kind, key)); },
       listedBy: (itemId, distributorId) => (found.get(items.find((i) => i.id === itemId)?.seq ? `made:${items.find((i) => i.id === itemId)!.seq!.kind}` : kindOf(itemId)?.id ?? '') ?? []).some((p) => p.distributorId === distributorId),
     }, on());
-    const record = await scores(matches.map((m) => m.distributorId));
+    const sellerApprovals = dIds.length ? await store.find('approvals', { holder: 'seller', holderId: dIds }) : [];
+    const needs = new Map<number, Control>(items.map((item) => [item.id, controlOf(item)]));
+    const gated = [...needs.values()].some((c) => c.kinds.length > 0);
+    const allowed = gated
+      ? matches.map((m) => {
+        const held = liveKinds(sellerApprovals.filter((a) => a.holderId === m.distributorId), on());
+        return { ...m, itemIds: m.itemIds.filter((id) => controlGaps(needs.get(id) ?? { kinds: [], review: false, why: [] }, held).length === 0) };
+      }).filter((m) => m.itemIds.length > 0)
+      : matches;
+    const record = await scores(allowed.map((m) => m.distributorId));
     const nameOf = new Map(distributors.map((d) => [d.id, d.name]));
     return {
       items: items.map((item) => {
         const what = item.productName + ruleWords(item.seq);
         const c = classifyItem({ productName: what, declaredTemperature: item.temperature as Temperature, declaredHazard: 'unknown' });
+        const permits = permitsFor({ productName: what, endUse: item.endUse, hazard: c.hazard });
         return {
           gaps: item.productName ? gaps(item) : ['product name'],
+          control: controlOf(item),
           storage: c.temperature === 'unknown' ? '' : TEMPERATURE_LABELS[c.temperature],
           storageGuessed: item.temperature === 'unknown' && c.temperature !== 'unknown',
-          permits: country === 'Uganda' ? permitsFor({ productName: what, endUse: item.endUse, hazard: c.hazard }) : [],
+          permits: country === 'Uganda' ? permits : [],
           listed: listed.filter((p) => item.sku && p.skuKey === skuKey(item.sku) && (!item.brand || !p.brandKey || p.brandKey === supplierKey(item.brand)))
             .map((p) => ({ from: nameOf.get(p.distributorId)!, productName: p.productName, brand: p.brand, packSize: p.packSize, price: money(p.price, p.currency), listedOn: p.listedOn })).slice(0, 4),
         };
       }),
       // Most items first, then the better record, then the name. Nobody can pay to be higher.
-      options: matches.map((m) => {
+      options: allowed.map((m) => {
         const d = distributors.find((x) => x.id === m.distributorId)!;
         return { ...m, name: d.name, city: d.city, website: d.website, about: d.about, promise: d.promise, score: record.get(d.id)! };
       }).sort((a, b) => b.itemIds.length - a.itemIds.length || Number(a.general) - Number(b.general) || (b.score.answeredPct ?? 50) - (a.score.answeredPct ?? 50) || a.name.localeCompare(b.name)),
-      makers: makersFor(items, unmatched, makers).map((m) => ({ ...m, hasEmail: m.email !== '', email: undefined })),
+      // A controlled item is never offered to a maker direct, and only to sellers we have approved.
+      makers: makersFor(items, unmatched.filter((id) => (needs.get(id)?.kinds.length ?? 0) === 0), makers).map((m) => ({ ...m, hasEmail: m.email !== '', email: undefined })),
       unmatched,
+      blocked: items.filter((i) => (needs.get(i.id)?.kinds.length ?? 0) > 0 && !allowed.some((m) => m.itemIds.includes(i.id))).map((i) => i.id),
     };
   }
 
@@ -318,6 +340,15 @@ export function createMarket(deps: Deps) {
     if (body.reviewed !== true) fail(400, 'Please read the message and tick that it is right before we send it.');
     const country = countryFrom(body.country);
     const p = await plan({ items, country });
+    // Nothing dangerous leaves the lab's hands until the institution's own papers are recorded here.
+    const held = liveKinds(await store.find('approvals', { holder: 'lab', holderId: user.id }), on());
+    const short = p.items.map((shown, n) => ({ item: items[n], need: controlGaps(shown.control, held) })).filter((x) => x.need.length);
+    if (short.length) {
+      fail(403, `We can only send these to approved institutions: ${short.map((x) => x.item.productName).join(', ')}. Your institution needs ${short.flatMap((x) => x.need).filter((k, n, all) => all.indexOf(k) === n).map((k) => APPROVALS[k].title.toLowerCase()).join(' and ')}. Apply on your Account page, under Approvals, and take the item out of this list if you need the rest now.`);
+    }
+    const heldReason = p.items.some((shown) => shown.control.review)
+      ? 'An item here names a pathogen, a toxin or a high containment level. Our team looks at it before it is sent to any seller.'
+      : '';
     const wanted = ids(body.distributorIds);
     const makers = Array.isArray(body.makers) ? body.makers.map(String) : [];
     const chosen = p.options.filter((o) => wanted.includes(o.distributorId));
@@ -336,7 +367,7 @@ export function createMarket(deps: Deps) {
       if (recent.length >= REQUESTS_PER_DAY) fail(429, `You can send ${REQUESTS_PER_DAY} requests a day. Put more items in one request, or try tomorrow.`);
       const [row] = await tx.add('requests', [{
         code: '', userId: user.id, status: 'open', contact: { name: user.fullName, institution: user.businessName, email: user.email, phone: user.phone },
-        country, city: need(body.city, 80, 'Enter your delivery city.'), neededBy, replyBy, note: str(body.note, 600), items, allowMore, publicBuyer: body.publicBuyer === true, createdAt: iso(), widenedAt: '', repeatOf,
+        country, city: need(body.city, 80, 'Enter your delivery city.'), neededBy, replyBy, note: str(body.note, 600), items, allowMore, publicBuyer: body.publicBuyer === true, createdAt: iso(), widenedAt: '', repeatOf, heldReason,
       }]);
       const code = `Q-${String(row.id).padStart(4, '0')}`;
       await tx.set('requests', row.id, { code });
@@ -347,8 +378,8 @@ export function createMarket(deps: Deps) {
       if (rows.length) await tx.add('invites', rows);
       return { ...row, code };
     });
-    if (user.contactVerified) await sendQueued(request);
-    return { id: request.id, code: request.code, waitingForContact: !user.contactVerified };
+    if (user.contactVerified && !heldReason) await sendQueued(request);
+    return { id: request.id, code: request.code, waitingForContact: !user.contactVerified, held: heldReason };
   }
   async function sendQueued(r: QuoteRequest) {
     for (const i of await store.find('invites', { requestId: r.id, status: 'queued' })) await deliver(r, i);
@@ -489,7 +520,7 @@ export function createMarket(deps: Deps) {
     const [firm] = invite.distributorId ? await store.find('distributors', { id: invite.distributorId }) : [];
     const text = promiseText((await deps.config()).promise);
     return {
-      ...sellerView(r, invite, orders, await filesFor(orders)), suggest: invite.quote || !firm ? null : await suggestQuote(firm, r, invite),
+      ...sellerView(r, invite, orders, await filesFor(orders), liveKinds(await store.find('approvals', { holder: 'lab', holderId: r.userId }), on())), suggest: invite.quote || !firm ? null : await suggestQuote(firm, r, invite),
       promise: { text, agreed: firm?.promise?.text === text, by: firm?.contactName ?? '' },
     };
   }
@@ -512,14 +543,14 @@ export function createMarket(deps: Deps) {
     if (!last && Object.keys(lines).length === 0) return null;
     return { lines, currency, terms: last ? { delivery: last.currency === currency ? last.delivery : null, taxPct: last.taxPct, days: last.days, paymentTerms: last.paymentTerms, coldChain: last.coldChain, shelfMonths: last.shelfMonths ?? 0 } : null };
   }
-  function sellerView(r: QuoteRequest, i: Invite, orders: MarketOrder[], files: (orderId: number) => StoredFile[]) {
+  function sellerView(r: QuoteRequest, i: Invite, orders: MarketOrder[], files: (orderId: number) => StoredFile[], held: Set<ApprovalKind> = new Set()) {
     const live = orders.find((o) => !NOT_LIVE.includes(o.status));
     const won = orders.filter((o) => ![...NOT_LIVE, 'with_office'].includes(o.status)).flatMap((o) => o.itemIds);
     // Sequences the lab hid open with its order. Everybody else loses sight of them once the request ends.
     const sees = (x: RequestItem) => won.includes(x.id) || (!x.seq?.hidden && r.status === 'open' && i.status !== 'declined');
     return {
       code: r.code, sellerName: i.sellerName, isMaker: i.distributorId === 0, contact: r.contact, country: r.country, city: r.city, neededBy: r.neededBy, replyBy: r.replyBy, note: r.note,
-      items: r.items.filter((x) => i.itemIds.includes(x.id)).map(({ knownPriceUsd: _p, ...x }) => ({ ...x, ...(x.seq && !sees(x as RequestItem) ? { seq: hide(x.seq), productName: noBases(x.productName), note: noBases(x.note) } : {}), storage: x.temperature === 'unknown' ? '' : TEMPERATURE_LABELS[x.temperature as Temperature] })),
+      items: r.items.filter((x) => i.itemIds.includes(x.id)).map(({ knownPriceUsd: _p, ...x }) => ({ ...x, ...(x.seq && !sees(x as RequestItem) ? { seq: hide(x.seq), productName: noBases(x.productName), note: noBases(x.note) } : {}), storage: x.temperature === 'unknown' ? '' : TEMPERATURE_LABELS[x.temperature as Temperature], buyer: buyerStatement(controlOf(x as RequestItem), held, r.contact.institution) })),
       quote: i.quote, declineReason: i.declineReason, canQuote: r.status === 'open' && !live,
       orders: orders.filter((o) => o.status !== 'with_office').map(({ userId: _u, distributorId: _d, chased: _c, ...o }) => ({ ...o, files: files(o.id) })),
     };
@@ -833,12 +864,13 @@ export function createMarket(deps: Deps) {
     ]);
     const requests = invites.length ? await store.find('requests', { id: invites.map((i) => i.requestId) }) : [];
     const [config, files] = [await deps.config(), await filesFor(orders)];
+    const labApprovals = requests.length ? await store.find('approvals', { holder: 'lab', holderId: [...new Set(requests.map((r) => r.userId))] }) : [];
     return {
       plan: { ...planOf(d, orders, config), soldUsd: soldUsd(orders, requests, config) }, promise: { text: promiseText(config.promise), agreed: d.promise, current: d.promise?.text === promiseText(config.promise) },
-      partner: publicPartner(d), brands: brands.map(({ brandKey: _k, ...b }) => ({ ...b, live: brandLive(b, on()), soon: endsSoon(b, on()) })), priceCount: prices.length, pricesFrom: prices[0]?.listedOn ?? '', score: record.get(d.id)!,
+      partner: publicPartner(d), approvals: await approvalsOf('seller', d.id), brands: brands.map(({ brandKey: _k, ...b }) => ({ ...b, live: brandLive(b, on()), soon: endsSoon(b, on()) })), priceCount: prices.length, pricesFrom: prices[0]?.listedOn ?? '', score: record.get(d.id)!,
       requests: invites.filter((i) => i.sentAt).map((i) => {
         const r = requests.find((x) => x.id === i.requestId)!;
-        return { ...sellerView(r, i, orders.filter((o) => o.inviteId === i.id).sort((a, b) => b.id - a.id), files), id: i.id, status: i.status, open: r.status === 'open', token: tokenFor('q', i.id, i.linkVersion) };
+        return { ...sellerView(r, i, orders.filter((o) => o.inviteId === i.id).sort((a, b) => b.id - a.id), files, liveKinds(labApprovals.filter((a) => a.holderId === r.userId), on())), id: i.id, status: i.status, open: r.status === 'open', token: tokenFor('q', i.id, i.linkVersion) };
       }).sort((a, b) => b.id - a.id),
     };
   }
@@ -874,6 +906,78 @@ export function createMarket(deps: Deps) {
       if (letter) await tx.set('brands', row.id, { fileId: await keepFile(tx, 'brand', row.id, by, 'Authorisation letter', letter) });
     });
   }
+  // ------------------------------------------------- approvals for controlled material
+
+  const approvalShown = (a: Approval) => ({
+    id: a.id, kind: a.kind, title: APPROVALS[a.kind].title, person: a.person, role: a.role, authority: a.authority,
+    reference: a.reference, expiresOn: a.expiresOn, status: a.status, note: a.note, checkedOn: a.checkedOn, createdAt: a.createdAt,
+    live: approvalLive(a, on()), soon: approvalEndsSoon(a, on()), fileId: a.fileId,
+  });
+  /** What a lab or a seller sees about its own approvals, and what it can still apply for. */
+  async function approvalsOf(holder: Approval['holder'], holderId: number) {
+    const mine = await store.find('approvals', { holder, holderId });
+    return {
+      kinds: APPROVAL_KINDS.map((k) => ({ kind: k, ...APPROVALS[k] })),
+      approvals: mine.sort((a, b) => b.id - a.id).map(approvalShown),
+      live: [...liveKinds(mine, on())],
+    };
+  }
+  /** A lab or a seller sends its papers. Nothing counts until our staff check them. */
+  async function applyApproval(holder: Approval['holder'], holderId: number, body: Raw, by: StoredFile['by']) {
+    const kind = APPROVAL_KINDS.find((k) => k === body.kind) ?? fail(400, 'Choose what the approval is for.');
+    const person = need(body.person, 120, 'Enter the person responsible for it.');
+    const role = need(body.role, 120, 'Enter that person’s position.');
+    const authority = need(body.authority, 160, 'Enter who issued it.');
+    const reference = need(body.reference, 120, 'Enter its number or reference.');
+    const expiresOn = endFrom(body.expiresOn);
+    const letter = uploadFrom(body.letter);
+    if (!letter) fail(400, 'Attach the approval itself, as a PDF or a photo.');
+    await store.alone(`approvals:${holder}:${holderId}`, async (tx) => {
+      const mine = await tx.find('approvals', { holder, holderId });
+      if (mine.length >= 40) fail(400, 'That is a long list of approvals. Please contact us.');
+      // A renewal waits beside the one that still counts, and replaces it once staff check it.
+      for (const old of mine.filter((a) => a.kind === kind && a.status === 'pending')) await dropApproval(tx, old.id);
+      const [row] = await tx.add('approvals', [{
+        holder, holderId, kind, person, role, authority, reference, expiresOn, fileId: 0,
+        status: 'pending' as const, note: '', checkedOn: '', remindedAt: '', createdAt: iso(),
+      }]);
+      await tx.set('approvals', row.id, { fileId: await keepFile(tx, 'approval', row.id, by, APPROVALS[kind].title, letter!) });
+    });
+  }
+  async function dropApproval(s: Store, id: number) {
+    for (const f of await s.find('files', { kind: 'approval', refId: id })) { await s.remove('blobs', { fileId: f.id }); await s.remove('files', { id: f.id }); }
+    await s.remove('approvals', { id });
+  }
+  /** Staff look at the papers themselves and record what they saw. */
+  async function checkApproval(id: number, body: Raw) {
+    const a = await one(store, 'approvals', id);
+    const action = str(body.action, 20);
+    if (action === 'approved') {
+      const expiresOn = endFrom(body.expiresOn ?? a.expiresOn);
+      await store.set('approvals', id, { status: 'approved', expiresOn, note: str(body.note, 400), checkedOn: on() });
+      return;
+    }
+    if (action === 'declined') { await store.set('approvals', id, { status: 'declined', note: need(body.note, 400, 'Say why, so they can put it right.'), checkedOn: on() }); return; }
+    if (action === 'removed') { await store.alone(`approval:${id}`, (tx) => dropApproval(tx, id)); return; }
+    fail(400, 'Choose what to do.');
+  }
+  /** Staff release a request that was held, or close it. */
+  async function clearRequest(id: number, body: Raw) {
+    const r = await one(store, 'requests', id);
+    const action = str(body.action, 20);
+    if (action === 'send') {
+      if (!r.heldReason) fail(409, 'This request is not held.');
+      await store.set('requests', id, { heldReason: '' });
+      if (await deps.verified(r.userId)) await sendQueued({ ...r, heldReason: '' });
+      return;
+    }
+    if (action === 'stop') {
+      await store.set('requests', id, { status: 'closed', heldReason: need(body.note, 400, 'Say why, so the lab knows.') });
+      await tellLab(r.contact, `We cannot send ${r.code}`, `We looked at ${r.code} and cannot pass it to sellers: ${str(body.note, 400)}`);
+      return;
+    }
+    fail(400, 'Choose what to do.');
+  }
   async function savePrices(token: string, body: Raw) {
     const d = await partnerFromToken(token);
     const cells = Array.isArray(body.cells) ? body.cells.slice(0, 5001).map((r) => (Array.isArray(r) ? r.slice(0, 30).map((c) => String(c ?? '').slice(0, 300)) : [])) : [];
@@ -894,9 +998,10 @@ export function createMarket(deps: Deps) {
   // ------------------------------------------------------------ staff
 
   async function overview() {
-    const [distributors, brands, requests, invites, orders, config] = await Promise.all([
-      store.find('distributors'), store.find('brands'), store.find('requests'), store.find('invites'), store.find('orders'), deps.config(),
+    const [distributors, brands, requests, invites, orders, config, approvals] = await Promise.all([
+      store.find('distributors'), store.find('brands'), store.find('requests'), store.find('invites'), store.find('orders'), deps.config(), store.find('approvals'),
     ]);
+    const labNames = new Map(requests.map((r) => [r.userId, r.contact.institution]));
     const record = await scores(distributors.map((d) => d.id));
     const files = await filesFor(orders);
     const seen = new Map<number, boolean>();
@@ -904,6 +1009,11 @@ export function createMarket(deps: Deps) {
     const byId = new Map(distributors.map((d) => [d.id, d]));
     return {
       partnerFeeUsd: config.partnerFeeUsd,
+      // Approvals for controlled material. Waiting ones first: nothing dangerous moves until staff look.
+      approvals: approvals.map((a) => ({
+        ...approvalShown(a), holder: a.holder, holderId: a.holderId,
+        who: a.holder === 'seller' ? distributors.find((d) => d.id === a.holderId)?.name ?? `Seller ${a.holderId}` : labNames.get(a.holderId) ?? `Lab ${a.holderId}`,
+      })).sort((x, y) => Number(y.status === 'pending') - Number(x.status === 'pending') || y.id - x.id),
       results: results(requests, invites, orders, distributors, config.freeOrders, on()),
       distributors: distributors.sort((a, b) => a.name.localeCompare(b.name)).map(({ accessVersion: _a, ...d }) => ({
         ...d, brands: brands.filter((b) => b.distributorId === d.id).map(({ brandKey: _k, ...b }) => ({ ...b, live: brandLive(b, on()), soon: endsSoon(b, on()) })), score: record.get(d.id)!,
@@ -917,7 +1027,8 @@ export function createMarket(deps: Deps) {
         const reached = new Set(mine.flatMap((i) => i.itemIds));
         const todo: string[] = [];
         if (r.status === 'open') {
-          if (!verified) todo.push('Confirm the lab’s contact, then it goes out');
+          if (r.heldReason) todo.push('Held: check the item before it is sent');
+          else if (!verified) todo.push('Confirm the lab’s contact, then it goes out');
           else {
             if (mine.some((i) => i.status === 'queued')) todo.push('Send by hand');
             if (r.allowMore && r.items.some((i) => !reached.has(i.id))) todo.push('Find a seller');
@@ -1020,6 +1131,7 @@ export function createMarket(deps: Deps) {
       const quotes = invites.filter((i) => i.quote).length;
       const thin = !r.widenedAt && first !== undefined && quotes < ENOUGH_QUOTES && (workingHours(first, at) >= TARGET_HOURS || r.replyBy < on());
       if (!queued.length && !silent.length && !thin) continue;
+      if (r.heldReason) continue;
       if (!(await deps.verified(r.userId))) continue;
       if ((await store.find('orders', { requestId: r.id })).some((o) => !NOT_LIVE.includes(o.status))) continue;
       for (const i of queued) await deliver(r, i);
@@ -1038,6 +1150,20 @@ export function createMarket(deps: Deps) {
           await sendQueued(r);
           await tellLab(r.contact, `More sellers asked for ${r.code}`, `${quotes === 0 ? 'No quote' : 'Only one quote'} came in 48 hours, so we also asked ${more.map((o) => o.name).join(', ')}, as you allowed.`);
         }
+      }
+    }
+
+    // Approvals that are about to end. One message each, a month before.
+    for (const a of (await store.find('approvals', { status: 'approved' })).filter((x) => !x.remindedAt && approvalEndsSoon(x, on()))) {
+      await store.set('approvals', a.id, { remindedAt: at });
+      const subject = `Your ${APPROVALS[a.kind].title.toLowerCase()} approval ends on ${a.expiresOn}`;
+      const text = `Send us the renewal before ${a.expiresOn}, or you will not be able to ${a.holder === 'lab' ? 'order' : 'supply'} controlled material here.`;
+      if (a.holder === 'seller') {
+        const [d] = await store.find('distributors', { id: a.holderId });
+        if (d) await deps.send({ email: d.email, phone: d.phone }, { subject, body: `${text}\n${deps.appUrl}` }).catch(() => '');
+      } else {
+        const [last] = (await store.find('requests', { userId: a.holderId })).sort((x, y) => y.id - x.id);
+        if (last) await tellLab(last.contact, subject, text);
       }
     }
 
@@ -1091,8 +1217,24 @@ export function createMarket(deps: Deps) {
     showSequences,
     shelf, staffShelf, addShelfItem, hideShelfItem, showShelfItem: async (id: number) => { await store.remove('shelf', { id }); forgetOffers(); },
     plan, searchPrices, createRequest, listMine, askMore, tick, join, portal, savePartner, claimBrand, savePrices, sendPortalLink, openInvite, declineInvite, placeOrder, labOrder, overview, saveDistributor, setStatus, staffInvite, reorder, setReminder, terms, acceptPromise, recordPlan, labFile,
+    myApprovals: (user: MarketUser) => approvalsOf('lab', user.id),
+    applyApproval: (user: MarketUser, body: Raw) => applyApproval('lab', user.id, body, 'lab'),
+    partnerApprovals: async (token: string) => approvalsOf('seller', (await partnerFromToken(token)).id),
+    claimApproval: async (token: string, body: Raw) => applyApproval('seller', (await partnerFromToken(token)).id, body, 'seller'),
+    checkApproval, clearRequest,
+    /** The same gate for the weekly pool basket: an institution may only pool what its papers cover. */
+    guardControlled: async (userId: number, lines: Array<{ productName: string; note: string; endUse: EndUse; temperature: string }>) => {
+      const needs = lines.map((l) => ({ name: l.productName, control: controlOf({ ...l, seq: undefined }) }));
+      if (needs.every((n) => n.control.kinds.length === 0)) return;
+      const have = liveKinds(await store.find('approvals', { holder: 'lab', holderId: userId }), on());
+      const short = needs.filter((n) => controlGaps(n.control, have).length);
+      if (short.length) {
+        fail(403, `We can only pool these for approved institutions: ${short.map((n) => n.name).join(', ')}. Your institution needs ${[...new Set(short.flatMap((n) => n.control.kinds))].map((k) => APPROVALS[k].title.toLowerCase()).join(' and ')}. Apply on your account page, under Approvals.`);
+      }
+    },
     staffBrand: (id: number, body: Raw) => addBrand(id, body, 'staff'), staffFile: (id: number) => openFile(id, async () => true),
-    partnerFile: async (token: string, id: number) => { const d = await partnerFromToken(token); return openFile(id, async (f) => f.kind === 'brand' && (await store.find('brands', { id: f.refId, distributorId: d.id })).length > 0); },
+    partnerFile: async (token: string, id: number) => { const d = await partnerFromToken(token); return openFile(id, async (f) => (f.kind === 'brand' && (await store.find('brands', { id: f.refId, distributorId: d.id })).length > 0)
+      || (f.kind === 'approval' && (await store.find('approvals', { id: f.refId, holder: 'seller', holderId: d.id })).length > 0)); },
     sellerFile: async (token: string, id: number) => { const i = await inviteFrom(store, token); return openFile(id, async (f) => f.kind === 'order' && (await store.find('orders', { id: f.refId, inviteId: i.id })).length > 0); },
     closeRequest: async (user: MarketUser, id: number) => { await mineOrFail(store, user.id, id); await store.set('requests', id, { status: 'closed' }); },
     answerInvite: async (token: string, quote: unknown) => saveQuote(await inviteFrom(store, token), quote, 'distributor'),
@@ -1138,3 +1280,4 @@ export type Shelf = Result<'shelf'>;
 export type StaffShelf = Result<'staffShelf'>;
 export type StaffOverview = Result<'overview'>;
 export type PriceHit = Result<'searchPrices'>['results'][number];
+export type ApprovalsView = Result<'myApprovals'>;

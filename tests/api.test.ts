@@ -418,6 +418,41 @@ test('sequences reach the maker through a request and through the weekly pool, a
   assert.ok(!JSON.stringify(order).includes('Call me first'), 'the note for our team stays with us');
 });
 
+test('a plasmid waits for the institution’s papers, in a request and in the weekly pool', async () => {
+  await owner.ok('GET', '/admin/market');
+  const letter = { fileName: 'a.pdf', mimeType: 'application/pdf', contentBase64: 'JVBERi0xLjQgc2FtcGxlIGFwcHJvdmFsIGxldHRlciBmb3IgdGhlIEhlbGl4UG9vbCBkZW1vLgolJUVPRgo=' };
+  const plasmid = need({ productName: 'Plasmid pUC19, 10 ug', packSize: '10 ug' });
+  const ask = { items: [plasmid], country: 'Uganda', city: 'Kampala', distributorIds: firmIds, reviewed: true, replyBy: plusDays(3) };
+  assert.match(await a.refused(403, 'POST', '/market/requests', ask), /approved institutions/);
+  assert.match(await a.refused(403, 'POST', '/weekly-pools/orders', { lines: [line('Plasmid pUC19, 10 ug')], deliveryCity: 'Kampala' }), /approved institutions/);
+
+  await a.refused(400, 'POST', '/market/approvals', { kind: 'biosafety', person: 'Dr A', role: 'Officer', authority: 'UNCST', reference: 'B/9' });
+  await a.ok('POST', '/market/approvals', { kind: 'biosafety', person: 'Dr A', role: 'Officer', authority: 'UNCST', reference: 'B/9', expiresOn: plusDays(300), letter });
+  assert.deepEqual((await a.ok('GET', '/market/approvals')).live, []);
+  const waiting = (await owner.ok('GET', '/admin/market')).approvals.find((x: any) => x.reference === 'B/9');
+  assert.equal(waiting.holder, 'lab');
+  await owner.ok('POST', `/admin/market/approvals/${waiting.id}`, { action: 'approved', expiresOn: plusDays(300), note: 'Seen the certificate.' });
+  assert.deepEqual((await a.ok('GET', '/market/approvals')).live, ['biosafety']);
+  assert.ok((await a.ok('GET', `/market/files/${waiting.fileId}`)).contentBase64.startsWith('JVBER'));
+  await b.refused(404, 'GET', `/market/files/${waiting.fileId}`);
+
+  // No seller holds it yet, so nobody is offered and the request waits for our team to find one.
+  const plan = await a.ok('POST', '/market/plan', { items: [plasmid], country: 'Uganda' });
+  assert.equal(plan.items[0].control.kinds.join(), 'biosafety');
+  assert.deepEqual(plan.options, []);
+  const sent = await a.ok('POST', '/market/requests', { ...ask, distributorIds: [], allowMore: true });
+  assert.equal(sent.held, '');
+  await a.ok('POST', '/weekly-pools/orders', { lines: [line('Plasmid pUC19, 10 ug')], deliveryCity: 'Kampala' });
+
+  // An item that names a toxin is held until staff read it.
+  const risky = await a.ok('POST', '/market/requests', { ...ask, items: [need({ productName: 'Plasmid carrying a toxin gene', packSize: '10 ug' })], distributorIds: [], allowMore: true });
+  assert.match(risky.held, /looks at it/);
+  const held = (await owner.ok('GET', '/admin/market')).requests.find((r: any) => r.id === risky.id);
+  assert.ok(held.todo.some((t: string) => t.startsWith('Held')));
+  await owner.ok('POST', `/admin/market/requests/${risky.id}/clear`, { action: 'send' });
+  assert.equal((await a.ok('GET', '/market/requests')).requests.find((r: any) => r.id === risky.id).heldReason, '');
+});
+
 test('staff changes are logged without passwords or files', async () => {
   const { log } = await owner.ok('GET', '/admin/team');
   assert.ok(log.length > 10);

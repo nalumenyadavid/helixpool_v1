@@ -4,14 +4,14 @@ import type { StaffDto } from '../server/staff';
 import { AdminAuthGate } from './admin/AdminAuthGate';
 import { BusinessSettings } from './admin/BusinessSettings';
 import { IntakeQueuePanel } from './admin/IntakeQueuePanel';
-import { DistributorsPanel, RequestsPanel, ResultsPanel, ShelfPanel } from './admin/MarketPanels';
+import { ApprovalsPanel, DistributorsPanel, RequestsPanel, ResultsPanel, ShelfPanel } from './admin/MarketPanels';
 import { LabsPanel, PaymentDetailsPanel, TeamPanel } from './admin/StaffPanels';
 import { WeeklyPoolsPanel } from './admin/WeeklyPoolsPanel';
 import { quietClass } from './ui';
 
-type Tab = 'shelf' | 'requests' | 'distributors' | 'results' | 'pools' | 'intake' | 'labs' | 'payments' | 'settings' | 'team';
+type Tab = 'approvals' | 'shelf' | 'requests' | 'distributors' | 'results' | 'pools' | 'intake' | 'labs' | 'payments' | 'settings' | 'team';
 const TABS: Array<[Tab, string]> = [
-  ['requests', 'Requests'], ['distributors', 'Distributors'], ['shelf', 'Marketplace'], ['labs', 'Labs'], ['results', 'Results'], ['pools', 'Weekly pools'], ['intake', 'Messages'], ['payments', 'Bank details'], ['settings', 'Business settings'], ['team', 'Team'],
+  ['requests', 'Requests'], ['distributors', 'Distributors'], ['shelf', 'Marketplace'], ['labs', 'Labs'], ['approvals', 'Approvals'], ['results', 'Results'], ['pools', 'Weekly pools'], ['intake', 'Messages'], ['payments', 'Bank details'], ['settings', 'Business settings'], ['team', 'Team'],
 ];
 
 export type AdminCall = <T = { ok: true }>(method: string, path: string, body?: unknown) => Promise<T>;
@@ -62,6 +62,7 @@ export function AdminConsoleView() {
         {tab === 'pools' && <WeeklyPoolsPanel call={call} onOpen={setTab} />}
         {tab === 'intake' && <IntakeQueuePanel adminFetch={adminFetch} onChanged={() => undefined} />}
         {tab === 'labs' && <LabsPanel call={call} />}
+        {tab === 'approvals' && <ApprovalsPanel call={call} />}
         {tab === 'payments' && <PaymentDetailsPanel call={call} />}
         {tab === 'settings' && <BusinessSettings call={call} />}
         {tab === 'team' && <TeamPanel call={call} me={staff} onMe={setStaff} />}

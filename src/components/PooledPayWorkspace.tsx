@@ -113,7 +113,7 @@ export function PooledPayWorkspace() {
         )}
         <div hidden={tab !== 'market'}><Marketplace list={list} setList={setList} onList={() => go('quotes')} /></div>
         <div hidden={tab !== 'quotes'}>
-          <GetQuotes listing={listing} list={list} setList={setList} user={user ?? null} onPool={toPool} onSignIn={signIn} onSent={(message) => { go('requests'); setNote(message); }} />
+          <GetQuotes listing={listing} list={list} setList={setList} user={user ?? null} onPool={toPool} onSignIn={signIn} onSent={(message) => { go('requests'); setNote(message); }} onAccount={() => go('account')} />
         </div>
         {tab === 'requests' && <MyRequests user={user ?? null} note={note} onSignIn={signIn} onStart={() => go('market')} onAgain={(again) => { setList(again); go('quotes'); }} onPool={toPool} />}
         {at === 'order' && (

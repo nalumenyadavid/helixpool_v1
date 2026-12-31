@@ -2,10 +2,10 @@
 import { and, eq, getTableColumns, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import type { PgTable } from 'drizzle-orm/pg-core';
 import { db } from '../db/index.ts';
-import { mkBlobs, mkBrands, mkDistributors, mkFiles, mkInvites, mkOrders, mkPrices, mkReminders, mkRequests, mkShelf } from '../db/schema.ts';
+import { mkApprovals, mkBlobs, mkBrands, mkDistributors, mkFiles, mkInvites, mkOrders, mkPrices, mkReminders, mkRequests, mkShelf } from '../db/schema.ts';
 import type { Store } from '../lib/marketService.ts';
 
-const TABLES = { distributors: mkDistributors, brands: mkBrands, prices: mkPrices, requests: mkRequests, invites: mkInvites, orders: mkOrders, shelf: mkShelf, files: mkFiles, blobs: mkBlobs, reminders: mkReminders };
+const TABLES = { approvals: mkApprovals, distributors: mkDistributors, brands: mkBrands, prices: mkPrices, requests: mkRequests, invites: mkInvites, orders: mkOrders, shelf: mkShelf, files: mkFiles, blobs: mkBlobs, reminders: mkReminders };
 type Db = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete' | 'execute'>;
 
 function matching(table: PgTable, where: object = {}): SQL | undefined {

@@ -5,7 +5,7 @@ import { SequenceView } from '../SequenceForm';
 import { PromiseForm } from './Parts';
 import { cardClass, Field, inputClass, Notice, primaryClass, useAction } from '../ui';
 
-type Item = Pick<RequestItem, 'id' | 'productName' | 'brand' | 'sku' | 'packSize' | 'quantity' | 'alternativesOk' | 'note' | 'seq'> & { storage?: string };
+type Item = Pick<RequestItem, 'id' | 'productName' | 'brand' | 'sku' | 'packSize' | 'quantity' | 'alternativesOk' | 'note' | 'seq'> & { storage?: string; buyer?: string };
 interface Line { price: string; cannot: boolean; differs: boolean; offered: string; sku: string }
 
 /** One quote for one request. Used by the seller, and by a lab or staff copying a quote that came by email. */
@@ -52,6 +52,7 @@ export function QuoteForm({ items, quote, onSend, label, suggest, promise }: {
                 <p className="text-slate-700">{[i.packSize, i.brand, i.sku && `cat. no. ${i.sku}`, i.storage].filter(Boolean).join(', ')}</p>
                 {i.alternativesOk && !i.seq && <p className="text-slate-700">The lab accepts an equivalent.</p>}
                 {i.note && <p className="text-slate-700">{i.note}</p>}
+                {i.buyer && <p className="mt-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-amber-950">Controlled material. {i.buyer}</p>}
               </div>
               {i.seq && <SequenceView d={i.seq} name={`${i.productName}-${i.id}`} hiddenNote="The lab keeps the sequences private until it orders. If you cannot price without them, ask the lab to show them." />}
               <div className="flex flex-wrap items-end gap-x-6 gap-y-3">

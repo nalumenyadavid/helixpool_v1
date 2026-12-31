@@ -289,11 +289,20 @@ async function runOnce(marker: string, statements: string[]) {
   }));
 }
 
+/** Version 4.4: approvals for controlled material, and requests held for a check. */
+const V44 = [
+  `CREATE TABLE IF NOT EXISTS "mk_approvals" (${ID}, "holder" text NOT NULL, "holder_id" integer NOT NULL, "kind" text NOT NULL, "status" text NOT NULL, ${N('file_id')},
+    ${W('person role authority reference expires_on note checked_on reminded_at created_at')})`,
+  `CREATE INDEX IF NOT EXISTS "mk_approvals_holder" ON "mk_approvals" ("holder", "holder_id")`,
+  ...ADD('mk_requests', [T('held_reason')]),
+];
+
 export async function ensureWeeklyPoolTables(): Promise<void> {
   await runOnce('weekly_pool_events', STATEMENTS);
   await runOnce('order_issues', V3);
   await runOnce('mk_orders', V4);
   await runOnce('mk_shelf', V41);
   await runOnce('mk_blobs', V42);
+  await runOnce('mk_approvals', V44);
   await db.execute(sql`insert into pooling_settings (id) values (1) on conflict do nothing`);
 }
